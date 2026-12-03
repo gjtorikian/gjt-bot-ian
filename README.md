@@ -47,6 +47,34 @@ reply to that card as a follow-up, and the board runs it.
   than one person in `SLACK_ALLOWED_USERS`, set `BOT_BOARD_USER` to the one who
   hears from the board.
 
+## Board reactions
+
+An emoji on a Slack message puts the GitHub issues and pull requests it links
+to on the board. You name the emoji in `.env`; there are no defaults, and the
+bot hears no reactions until one is named.
+
+- `BOT_BOARD_REVIEW_EMOJI` (for example `memo`): react with it to add the
+  message's pull requests as review cards.
+- `BOT_BOARD_WORK_EMOJI` (for example `exclamation`): react with it to start
+  work. An issue runs on its own text. A pull request runs with a fixed request
+  to review it, fix what the review finds, and keep its checks green, without
+  a merge or a comment. The text is `PULL_REQUEST_WORK` in
+  `board-reactions.ts`.
+
+The bot never posts in the thread. It adds a thumbs up to the message once the
+board has the cards. No thumbs up means the board did not take them, and the
+bot's log says why: no link, a repo that is not on the board, or the board's
+own objection. A link that already has a card is skipped by the board and
+still gets the thumbs up.
+
+- Only reactions from `SLACK_ALLOWED_USERS` count. The bot must be a member
+  of a channel to hear reactions there. Direct messages always work.
+- A link's repo is matched to a board project by name, the way the
+  board-import skill does it. If any link has no project, nothing is added.
+- The Slack app needs the `reactions:read`, `channels:history`, and
+  `groups:history` scopes and the `reaction_added` event, all in
+  `manifest.yaml`. Reinstall the app after you add them.
+
 ## Local notifications
 
 A trusted process on the laptop can send `POST http://127.0.0.1:3210/notify` to

@@ -3,6 +3,7 @@ import { ask } from './brain.ts';
 import { registerSlackHandlers } from './slack.ts';
 import { localApiClient, localApiConfig, startLocalApi } from './local-api.ts';
 import { boardWatchConfig, createBoardWatch } from './board-watch.ts';
+import { boardReactionsConfig, createBoardReactions } from './board-reactions.ts';
 
 // Fail closed: with no allowlist configured, the bot answers nobody.
 // Everyone on this list gets full tool access to this laptop through pi.
@@ -15,6 +16,7 @@ if (ALLOWED.size === 0) {
 }
 const localConfig = localApiConfig(process.env, ALLOWED);
 const boardConfig = boardWatchConfig(process.env, ALLOWED);
+const reactionsConfig = boardReactionsConfig(process.env);
 
 const app = new App({
   token: process.env.SLACK_BOT_TOKEN,
@@ -28,6 +30,16 @@ const app = new App({
 });
 
 registerSlackHandlers(app, { allowedUsers: ALLOWED, ask });
+
+// An emoji on a message puts its GitHub links on the board. The bot answers
+// with a thumbs up on the message, never with a reply. Off until an emoji is
+// named in .env.
+if (reactionsConfig) {
+  const reactions = createBoardReactions({
+    config: reactionsConfig, allowedUsers: ALLOWED, client: localApiClient(process.env.SLACK_BOT_TOKEN),
+  });
+  app.event('reaction_added', async ({ event }) => { await reactions.handle(event); });
+}
 
 await app.start();
 try {

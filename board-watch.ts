@@ -68,12 +68,7 @@ export function boardWatchConfig(
   if (pollMs === 0) return null;
   if (pollMs < 5_000) throw new Error('BOT_BOARD_POLL_MS must be at least 5000, or 0 to turn the board watch off.');
 
-  const url = (env.PWUI_URL || DEFAULT_URL).replace(/\/+$/, '');
-  let parsed: URL;
-  try { parsed = new URL(url); } catch { throw new Error('PWUI_URL must be the address of the board, such as http://127.0.0.1:4517.'); }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('PWUI_URL must start with http:// or https://.');
-  }
+  const url = boardUrl(env);
 
   const user = env.BOT_BOARD_USER || (allowedUsers.size === 1 ? [...allowedUsers][0] : undefined);
   if (!user || !allowedUsers.has(user) || !/^[UW][A-Z0-9]+$/.test(user)) {
@@ -81,6 +76,18 @@ export function boardWatchConfig(
   }
   const stateFile = env.BOT_BOARD_STATE || `${env.HOME ?? '.'}/.gjt-bot-ian/board-seen.json`;
   return { url, pollMs, user, stateFile };
+}
+
+// The board's address, from PWUI_URL. The board watch and the board reactions
+// both ask the same board.
+export function boardUrl(env: Record<string, string | undefined>): string {
+  const url = (env.PWUI_URL || DEFAULT_URL).replace(/\/+$/, '');
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error('PWUI_URL must be the address of the board, such as http://127.0.0.1:4517.'); }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('PWUI_URL must start with http:// or https://.');
+  }
+  return url;
 }
 
 const keyOf = (item: BoardItem) => `${item.projectId}/${item.id}:${item.kind}`;

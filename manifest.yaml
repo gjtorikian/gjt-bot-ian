@@ -19,12 +19,14 @@ oauth_config:
       - im:history
       - im:read
       - im:write
+      - reactions:read
       - reactions:write
 settings:
   event_subscriptions:
     bot_events:
       - app_mention
       - message.im
+      - reaction_added
   interactivity:
     is_enabled: false
   org_deploy_enabled: false
