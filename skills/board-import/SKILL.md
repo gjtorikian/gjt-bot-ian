@@ -1,6 +1,6 @@
 ---
 name: board-import
-description: Work with the pi-workgraph board. Put GitHub issues and pull requests on it (issues become drafts; pull requests become review cards), hand it work on a pull request, and read what it found. Use when the user asks to add, import, pull in, queue, or sweep a repo's issues or pull requests (for example "add the issues in emulate" or "put emulate's open PRs up for review"); asks for anything to be done to a pull request (review, fix, babysit, approve, merge, comment); asks what the board is doing or found; or replies to a message that begins "The board needs you".
+description: Work with the pi-workgraph board. Put GitHub issues and pull requests on it (an issue starts running as work; a pull request becomes a review card), hand it work on a pull request, and read what it found. Use when the user asks to add, import, pull in, queue, or sweep a repo's issues or pull requests (for example "add the issues in emulate" or "put emulate's open PRs up for review"); asks for anything to be done to a pull request (review, fix, babysit, approve, merge, comment); asks what the board is doing or found; or replies to a message that begins "The board needs you".
 ---
 
 # Put work on the board
@@ -15,9 +15,11 @@ board="${PWUI_URL:-http://127.0.0.1:4517}"
 The board never looks for work on its own. You choose the links, and it creates
 one card per link:
 
-- An issue becomes a **draft**. A draft does nothing until Garen approves it on
-  the board.
-- A pull request becomes a **review card** in the Judging column. What
+- An issue becomes **work that starts at once**. Nobody approves it first: an
+  agent writes a plan from the issue as written, builds it, and the result is
+  reviewed. The board skips the plan for work it judges low priority. So
+  adding an issue is asking for it to be done.
+- A pull request becomes a **review card** in the Reviewing column. What
   happens to it next depends on what the user asked for:
   - Only to add it: the board reviews it on its own, one pull request at a
     time, changes nothing on GitHub, and keeps the findings on the card.
@@ -159,13 +161,12 @@ cd "$checkout" && {
 the user gave you, write the body directly: `{"urls": ["...", "..."]}`.
 
 Send every link in ONE request. The board resolves them all before creating
-anything and plans the whole batch of drafts in a single run; a request per
-link would start a planning run per link.
+anything, so the request lands whole or not at all.
 
 The reply is JSON:
 
 - `created`: the new cards (`id`, `title`). A review card's title starts with
-  `Review PR #`; the rest are drafts.
+  `Review PR #`; the rest are issues, which are already running.
 - `started`: the ids of the pull request cards that were given your
   `instructions` and are now running as work. Empty when you sent none.
 - `skipped`: links that already have a card in that repo, closed cards
@@ -196,8 +197,8 @@ printf '%s\n' "$link_one" "$link_two" |
 - Whoever reads the instructions has none of this conversation. Replace
   anything only you can resolve ("the monorepo", "the usual checks") with what
   it points to: a repository, a path, a link.
-- Instructions reach new pull request cards only. A draft never gets them: an
-  issue waits for Garen's approval. Say so if the user expected otherwise.
+- Instructions reach new pull request cards only. An imported issue never
+  gets them: it runs on its own text. Say so if the user expected otherwise.
 - A link listed in `existing` already had a card, so the board left it alone.
   If the request is about that pull request too, send its card a follow-up,
   once:
@@ -217,15 +218,16 @@ printf '%s\n' "$link_one" "$link_two" |
 Only when the user asks for several repos or all of them. Do one repo at a
 time, one request each, and skip repos where `gh` finds no GitHub repository.
 Before sweeping every watched repo, tell the user how many cards that would be
-in total and wait for a yes: it can be a lot, and every pull request card
-starts a review.
+in total and wait for a yes: it can be a lot, every pull request card starts
+a review, and every issue starts a run.
 
 ## Report
 
-Say, per repo, how many drafts and how many review cards were added and how
-many links were already on the board. List the new titles when there are ten or
-fewer. The cards are at `$board/#/board/<id>`. Do not claim anything was
-approved or reviewed: importing only creates cards. For pull requests you only
+Say, per repo, how many issues were started and how many review cards were
+added, and how many links were already on the board. List the new titles when
+there are ten or fewer. The cards are at `$board/#/board/<id>`. Do not claim
+anything was finished or reviewed: importing only starts the work. For pull
+requests you only
 added, say that the board will review them one at a time and that the findings
 will be on each card. For pull requests you sent instructions for, say that the
 board has started work on them and that its progress shows on each card. Never

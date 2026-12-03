@@ -46,7 +46,7 @@ const MAX_DETAIL = 700;
 const LABELS: Record<string, string> = {
   decision: 'Needs your decision',
   plan: 'Plan ready for approval',
-  escalated: 'Escalated',
+  escalated: 'Failed',
   interrupted: 'Interrupted',
   'review-ready': 'Review ready',
   'review-failed': 'Review did not finish',

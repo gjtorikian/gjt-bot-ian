@@ -143,7 +143,7 @@ test('what was seen survives a restart of the bot', async (t) => {
   f.board.items = [card(), card({ id: 'emulate-new', kind: 'escalated', detail: null })];
   // A new process: it reads the file the last one wrote.
   assert.equal(await f.watch().poll(), 1);
-  assert.match(f.sent()[0] ?? '', /Escalated · emulate/);
+  assert.match(f.sent()[0] ?? '', /Failed · emulate/);
   assert.doesNotMatch(f.sent()[0] ?? '', /Review ready/);
 });
 
