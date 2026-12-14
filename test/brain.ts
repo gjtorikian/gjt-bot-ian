@@ -73,6 +73,15 @@ test('pi starts on demand with repository skills and retains the thread session'
   }
   assert.match(sessions[0], /^[a-f0-9-]{36}$/);
   assert.equal(sessions[0], sessions[1]);
+
+  // A caller can add to the environment of one pi process. The next one does not keep it.
+  await ask('scheduled', 'schedule:abc', undefined, { BOT_SCHEDULED_RUN: 'abc' });
+  await ask('status', 'test-channel:test-thread');
+  const environments = spawn.mock.calls.slice(-2).map((call) => (call.arguments as unknown as [string, string[], { env: NodeJS.ProcessEnv }])[2].env);
+  assert.equal(environments[0].BOT_SCHEDULED_RUN, 'abc');
+  assert.equal(environments[0].BOT_MODEL, 'test-provider/test-model', 'pi keeps the rest of the environment');
+  assert.equal(environments[1].BOT_NODE, process.execPath, 'skills run repo scripts with the Node that runs the bot');
+  assert.equal(environments[1].BOT_SCHEDULED_RUN, undefined);
 });
 
 for (const name of ['BOT_MODEL', 'BOT_THINKING']) {

@@ -75,6 +75,38 @@ still gets the thumbs up.
   `groups:history` scopes and the `reaction_added` event, all in
   `manifest.yaml`. Reinstall the app after you add them.
 
+## Scheduled statements
+
+A scheduled statement is a request that you save one time. The bot runs it
+again at each due time. Ask for it in words, in a DM or an @mention:
+
+> Every weekday at 9am, find the open PRs in acme/docs that have the label
+> automated-docs and the author app/docs-sync. Run the approve-merge-label
+> skill on each one.
+
+The schedule skill saves the time as a cron rule and the rest as the statement.
+Each run is a new pi run that gets only the statement, so the statement must
+name all that it needs. The bot sends the result to you as a DM. A reply in
+that thread continues the pi session of that run.
+
+- Ask "what is scheduled?" to list the statements. Ask "remove the docs
+  schedule" to remove one. To change a statement, the bot removes it and saves
+  a new one.
+- Times are the local time of the laptop. A daily or weekly request needs a
+  time of day. The bot asks for one; it does not pick one.
+- The bot looks for due statements every 30 seconds. If a statement comes due
+  while the laptop sleeps or the bot is stopped, the bot runs it one time when
+  it is next awake. The bot skips a run that is more than 12 hours late.
+- A statement runs with nobody there. It does what it names each time, with
+  your accounts, and asks no permission. Name a narrow target: the repository,
+  the label, and the permitted authors.
+- A scheduled run cannot add or remove schedules.
+- The statements are in `~/.gjt-bot-ian/schedules.json`. The bot reads that
+  file at each look, so a new statement needs no restart. With no statement
+  saved, nothing runs. `~/.gjt-bot-ian/schedule-runs.json` records what ran.
+- With more than one person in `SLACK_ALLOWED_USERS`, set `BOT_SCHEDULE_USER`
+  to the one who gets the results. The bot does not start without it.
+
 ## Local notifications
 
 A trusted process on the laptop can send `POST http://127.0.0.1:3210/notify` to

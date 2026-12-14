@@ -68,16 +68,23 @@ function sessionId(key: string): string {
 // would clobber each other's history.
 const RUNNING = new Map<string, Promise<PiResult>>();
 
-export function ask(prompt: string, key: string, onProgress: ProgressHandler = () => {}): Promise<PiResult> {
+// `env` adds to the environment of this one pi process. The scheduler uses it
+// to mark a run that nobody asked for in Slack.
+export function ask(
+  prompt: string,
+  key: string,
+  onProgress: ProgressHandler = () => {},
+  env: Record<string, string> = {},
+): Promise<PiResult> {
   const prior: Promise<unknown> = RUNNING.get(key) ?? Promise.resolve();
-  const next = prior.catch(() => {}).then(() => run(prompt, key, onProgress));
+  const next = prior.catch(() => {}).then(() => run(prompt, key, onProgress, env));
   RUNNING.set(key, next);
   const cleanup = () => { if (RUNNING.get(key) === next) RUNNING.delete(key); };
   next.then(cleanup, cleanup);
   return next;
 }
 
-function run(prompt: string, key: string, onProgress: ProgressHandler): Promise<PiResult> {
+function run(prompt: string, key: string, onProgress: ProgressHandler, env: Record<string, string>): Promise<PiResult> {
   const log = createPiLogger(key);
   const started = Date.now();
   const args = [
@@ -95,7 +102,12 @@ function run(prompt: string, key: string, onProgress: ProgressHandler): Promise<
   return new Promise((resolve, reject) => {
     // Start pi for each request; --print exits when the request is complete.
     // stdin MUST be 'ignore' (/dev/null), not 'pipe' — see gotcha 2 above.
-    const pi = spawn('pi', args, { cwd: CWD, stdio: ['ignore', 'pipe', 'pipe'] });
+    // BOT_NODE is the Node that runs this bot. A skill uses it to run this
+    // repo's scripts: the `node` that pi's shell finds can be an older one
+    // that a project pins.
+    const pi = spawn('pi', args, {
+      cwd: CWD, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, BOT_NODE: process.execPath, ...env },
+    });
     const observer = createPiObserver({ model: MODEL, onProgress, log });
     log('start', { pid: pi.pid, model: MODEL, cwd: CWD, skills: SKILLS_DIR, session: sessionId(key) });
     log('input', { prompt, systemPrompt: SYSTEM }, true);
