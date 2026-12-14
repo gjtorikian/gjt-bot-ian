@@ -1,3 +1,4 @@
+import { workgraph } from './workgraph-v1.ts';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { NotifyClient } from './local-api.ts';
@@ -17,9 +18,11 @@ export interface BoardItem {
   detail: string | null;
   pullRequest: string | null;
   path: string;
+  attentionId?: string;
 }
 
 export interface BoardWatchConfig {
+  profile?: string;
   url: string;
   pollMs: number;
   user: string;
@@ -75,7 +78,7 @@ export function boardWatchConfig(
     throw new Error('Set BOT_BOARD_USER to the member of SLACK_ALLOWED_USERS who should hear from the board, or BOT_BOARD_POLL_MS=0 to turn the board watch off.');
   }
   const stateFile = env.BOT_BOARD_STATE || `${env.HOME ?? '.'}/.gjt-bot-ian/board-seen.json`;
-  return { url, pollMs, user, stateFile };
+  return { url, pollMs, user, stateFile, ...(env.WORKG_PROFILE ? { profile: env.WORKG_PROFILE } : {}) };
 }
 
 // The board's address, from PWUI_URL. The board watch and the board reactions
@@ -90,7 +93,9 @@ export function boardUrl(env: Record<string, string | undefined>): string {
   return url;
 }
 
-const keyOf = (item: BoardItem) => `${item.projectId}/${item.id}:${item.kind}`;
+const oldKey = (item: BoardItem) => `${item.projectId}/${item.id}:${item.kind}`;
+
+const keyOf = (item: BoardItem) => item.attentionId || oldKey(item);
 
 function isItem(value: unknown): value is BoardItem {
   if (!value || typeof value !== 'object') return false;
@@ -125,7 +130,7 @@ export function formatItems(items: readonly BoardItem[], boardUrl: string): stri
       `${LABELS[item.kind] ?? item.kind} · ${item.project} · ${clip(item.title, 160)}`,
       clip(item.next, 300),
       ...(item.detail ? [clip(item.detail, MAX_DETAIL)] : []),
-      `${boardUrl}/${item.path}`,
+      item.attentionId ? item.path : `${boardUrl}/${item.path}`,
     ];
     const block = lines.join('\n');
     // Always room for the "and N more" line.
@@ -134,7 +139,7 @@ export function formatItems(items: readonly BoardItem[], boardUrl: string): stri
     used += block.length + 2;
     left -= 1;
   }
-  const tail = left > 0 ? [`…and ${left} more on the board: ${boardUrl}`] : [];
+  const tail = left > 0 ? [`…and ${left} more on the board: ${items[0]?.attentionId ? "workg inbox" : boardUrl}`] : [];
   return [head, ...blocks, ...tail].join('\n\n');
 }
 
@@ -170,6 +175,7 @@ export function createBoardWatch({ config, client, fetch: fetchFn = fetch, log =
   let busy = false;
 
   async function ask(): Promise<BoardItem[]> {
+    if (config.profile) return (await workgraph(config.profile, fetchFn)).attention();
     const res = await fetchFn(`${config.url}/api/attention`, {
       headers: { accept: 'application/json' },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
@@ -208,19 +214,23 @@ export function createBoardWatch({ config, client, fetch: fetchFn = fetch, log =
       } catch {
         // A board that is down says nothing about its cards: keep what was
         // seen, and say so once rather than every minute.
-        if (reachable !== false) log(`[board] unreachable at ${config.url}`);
+        if (reachable !== false) log(`[board] unreachable at ${config.profile ? 'workgraphd' : config.url}`);
         reachable = false;
         return 0;
       }
-      if (reachable === false) log(`[board] reachable again at ${config.url}`);
+      if (reachable === false) log(`[board] reachable again at ${config.profile ? 'workgraphd' : config.url}`);
       reachable = true;
 
       const current = new Set(items.filter((item) => item.kind in LABELS).map(keyOf));
       if (seen === null) {
         seen = current;
         saveSeen(config.stateFile, seen);
-        log(`[board] watching ${config.url}; ${current.size} card(s) already need attention`);
+        log(`[board] watching ${config.profile ? 'workgraphd' : config.url}; ${current.size} card(s) already need attention`);
         return 0;
+      }
+      // Translate each still-visible legacy key once at handover.
+      for (const item of items) {
+        if (item.attentionId && seen.has(oldKey(item))) seen.add(item.attentionId);
       }
       const fresh = newItems(seen, items);
       if (fresh.length > 0) {

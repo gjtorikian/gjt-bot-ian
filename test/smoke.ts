@@ -45,7 +45,7 @@ test("the configured model exists in pi's catalog", async () => {
 // this test times out instead of silently wedging Slack threads.
 test(
   "pi round-trip returns text and a cost",
-  { skip: !process.env.BOT_LIVE_TEST },
+  { skip: process.env.BOT_LIVE_TEST !== "1" },
   async () => {
     // Import after .env is loaded: brain.ts requires its model settings.
     const { ask } = await import("../brain.ts");

@@ -3,7 +3,16 @@ name: board-import
 description: Work with the pi-workgraph board. Put GitHub issues and pull requests on it (an issue starts running as work; a pull request becomes a review card), hand it work on a pull request, and read what it found. Use when the user asks to add, import, pull in, queue, or sweep a repo's issues or pull requests (for example "add the issues in emulate" or "put emulate's open PRs up for review"); asks for anything to be done to a pull request (review, fix, babysit, approve, merge, comment); asks what the board is doing or found; or replies to a message that begins "The board needs you".
 ---
 
-# Put work on the board
+# Workgraph v1
+
+When `WORKG_PROFILE` is set, use the installed `workg` client exclusively. Stop on host, authorization or connection failures. Keep the token private. Never fall through to a legacy endpoint.
+
+- Read `workg projects --json`, `workg inbox --all --json` and `workg show PROJECT/ISSUE --json`. Match the exact GitHub owner and repository. Resolve an ambiguous target with the requesting person.
+- Send requested links together with `workg import PROJECT URL... --json`. Add `--instructions TEXT` only for explicitly requested work on new PRs. Use `workg follow PROJECT/ISSUE --json` with the user's instructions on stdin for existing work. An explicit read-only review uses `workg review URL --json`.
+- To answer a decision, bind both `--decision ID` and `--version VERSION` from the displayed question and pass instructions on stdin. Stop if the decision changed.
+- Read the receipt. Check unfinished submissions with `workg command UUID --json`. Never repeat uncertain effects. Report a short `workg show PROJECT/ISSUE` reference and outcomes. Respect the existing scheduled-run restrictions. No local editing, independent work, approval, merge or public comments are authorized by intake.
+
+# Legacy board only when WORKG_PROFILE is unset
 
 The board is pi-workgraph-ui. Its address is `$PWUI_URL` when that is set, and
 `http://127.0.0.1:4517` otherwise. Start every command block below with:

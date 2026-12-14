@@ -1,3 +1,4 @@
+import { workgraph } from './workgraph-v1.ts';
 import type { webApi } from '@slack/bolt';
 import { boardUrl } from './board-watch.ts';
 
@@ -11,6 +12,7 @@ import { boardUrl } from './board-watch.ts';
 // skill uses, so a link that already has a card is skipped there.
 
 export interface BoardReactionsConfig {
+  profile?: string;
   url: string;
   // Emoji names as Slack sends them, without colons. Null means that emoji is
   // not set, so that kind of request is not accepted.
@@ -20,6 +22,7 @@ export interface BoardReactionsConfig {
 
 // The fields of a reaction_added event that matter here.
 export interface ReactionEvent {
+  event_ts?: string;
   user: string;
   reaction: string;
   item: { type: string; channel: string; ts: string };
@@ -64,7 +67,7 @@ export function boardReactionsConfig(env: Record<string, string | undefined>): B
   const work = emojiName(env.BOT_BOARD_WORK_EMOJI, 'BOT_BOARD_WORK_EMOJI');
   if (review === null && work === null) return null;
   if (review === work) throw new Error('BOT_BOARD_REVIEW_EMOJI and BOT_BOARD_WORK_EMOJI must name different emoji.');
-  return { url: boardUrl(env), review, work };
+  return { url: boardUrl(env), review, work, ...(env.WORKG_PROFILE ? { profile: env.WORKG_PROFILE } : {}) };
 }
 
 function emojiName(raw: string | undefined, name: string): string | null {
@@ -100,6 +103,7 @@ export function githubLinks(message: unknown): GithubLink[] {
 }
 
 interface Project {
+  repository?: string;
   id: string;
   name: string;
 }
@@ -192,16 +196,20 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
     if (links.length === 0) return refuse(mode === 'review' ? 'no pull request link' : 'no issue or pull request link');
 
     let known: Project[];
+    let operator: Awaited<ReturnType<typeof workgraph>> | undefined;
     try {
-      known = await projects();
+      if (config.profile) operator = await workgraph(config.profile, fetchFn);
+      known = operator ? operator.projects : await projects();
     } catch {
-      return refuse(`board unreachable at ${config.url}`);
+      return refuse(config.profile ? 'Workgraph profile unavailable' : `board unreachable at ${config.url}`);
     }
     // Everything or nothing: a link whose repo is not on the board stops the
     // rest, so a thumbs up never means "some of them".
     const groups = new Map<string, { project: Project; urls: string[]; pulls: boolean }>();
     for (const link of links) {
-      const project = projectFor(known, link.repo);
+      const repo = link.url.split('/').slice(3, 5).join('/').toLowerCase();
+      const exact = known.filter(p => p.repository?.toLowerCase() === repo);
+      const project = operator ? (exact.length === 1 ? exact[0] : null) : projectFor(known, link.repo);
       if (!project) return refuse(`no board project named ${link.repo}`);
       const group = groups.get(project.id) ?? { project, urls: [], pulls: false };
       group.urls.push(link.url);
@@ -212,9 +220,16 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
     for (const { project, urls, pulls } of groups.values()) {
       let objection: string | null;
       try {
-        objection = await importLinks(project, urls, mode === 'work' && pulls ? PULL_REQUEST_WORK : null);
+        const instructions = mode === 'work' && pulls ? PULL_REQUEST_WORK : null;
+        if (operator) {
+          const delivery = JSON.stringify([channel, ts, event.user, event.reaction, event.event_ts]);
+          await operator.importLinks(project.id, urls, instructions, delivery);
+          objection = null;
+        } else {
+          objection = await importLinks(project, urls, instructions);
+        }
       } catch {
-        objection = `board unreachable at ${config.url}`;
+        objection = config.profile ? 'Workgraph intake unconfirmed. Check the receipt.' : `board unreachable at ${config.url}`;
       }
       if (objection) return refuse(`${project.name}: ${clip(objection, 200)}`);
     }
