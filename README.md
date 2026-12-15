@@ -91,6 +91,11 @@ Use a Slack emoji name with or without surrounding colons. Leave a value
 blank or unset to disable it. There are no defaults. If you enable both
 triggers, pick different names. Restart the listener after changes.
 
+Both entrypoints check for another local listener using the same Slack app
+token before connecting. Stop the current process before switching between
+preview, live reactions and the full bot. The lock releases on exit. The
+listener never writes a Slack token to the lock file.
+
 | Variable | Trigger |
 | --- | --- |
 | `BOT_BOARD_REVIEW_EMOJI` | Review a PR privately |

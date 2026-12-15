@@ -3,6 +3,7 @@
 import { App, SocketModeReceiver, LogLevel } from '@slack/bolt';
 import { boardReactionsConfig, createBoardReactions } from './board-reactions.ts';
 import { workgraph, type ReactionStatus } from './workgraph-v1.ts';
+import { claimListener } from './listener.ts';
 
 const config = boardReactionsConfig(process.env);
 const allowedUsers = new Set((process.env.SLACK_ALLOWED_USERS || '').split(',').map((s) => s.trim()).filter(Boolean));
@@ -14,6 +15,7 @@ if (allowedUsers.size !== 1 || !/^[UW][A-Z0-9]+$/.test([...allowedUsers][0]!))
 const token = process.env.SLACK_BOT_TOKEN;
 const appToken = process.env.SLACK_APP_TOKEN;
 if (!token || !appToken) throw Error('Set Slack bot and app tokens.');
+claimListener(appToken);
 const receiver = new SocketModeReceiver({ appToken, logLevel: LogLevel.ERROR });
 const app = new App({
   token, receiver, logLevel: LogLevel.ERROR,

@@ -6,6 +6,7 @@ import { boardWatchConfig, createBoardWatch } from './board-watch.ts';
 import { boardReactionsConfig, createBoardReactions } from './board-reactions.ts';
 import { createSchedules, schedulesConfig } from './schedules.ts';
 import { emojiName } from './emoji.ts';
+import { claimListener } from './listener.ts';
 
 // Fail closed: with no allowlist configured, the bot answers nobody.
 // Everyone on this list gets full tool access to this laptop through pi.
@@ -22,6 +23,8 @@ const reactionsConfig = boardReactionsConfig(process.env);
 const scheduleConfig = schedulesConfig(process.env, ALLOWED);
 const warningEmoji = emojiName(process.env, 'BOT_WARNING_EMOJI');
 const deniedEmoji = emojiName(process.env, 'BOT_DENIED_EMOJI');
+if (!process.env.SLACK_APP_TOKEN) throw Error('Set SLACK_APP_TOKEN.');
+claimListener(process.env.SLACK_APP_TOKEN);
 
 const app = new App({
   token: process.env.SLACK_BOT_TOKEN,
