@@ -27,6 +27,7 @@ interface Snapshot {
   hostId: string;
   projects: Project[];
   issues: Array<{
+    task?: { state: string };
     target: { projectId: string; issueId: string };
     title: string;
     attention?: { attentionId: string; kind: string; summary: string };
@@ -59,9 +60,9 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
     .map((p) => ({ id: p.projectId, name: p.name, repository: p.githubRepository }));
   function attention(): BoardItem[] {
     if (snapshot.projects.some((p) => p.stale)) throw Error('Preserve seen state until stores recover');
-    return snapshot.issues.flatMap(({ target, title, attention, pullRequest }) => {
+    return snapshot.issues.flatMap(({ target, title, attention, pullRequest, task }) => {
       if (!attention) return [];
-      const p = projects.find((p) => p.id === target.projectId);
+      const p = task && target.projectId === 'tasks' ? { id: 'tasks', name: 'Tasks' } : projects.find((p) => p.id === target.projectId);
       if (!p || !attention.attentionId) throw Error('Unbound attention item');
       return [
         {

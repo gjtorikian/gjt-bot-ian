@@ -45,6 +45,7 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
   writeFileSync(profile, JSON.stringify({ hostId: 'h', tokenPath, endpoint }), { mode: 0o600 });
   let hostId = 'h',
     attentionId = 'decision-1';
+  let hostTask = false;
   const ids: string[] = [];
   const request: typeof fetch = async (url, init) => {
     assert.equal(init?.redirect, 'error');
@@ -57,7 +58,8 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
         projects: [{ projectId: 'p', name: 'demo', githubRepository: 'owner/demo' }],
         issues: [
           {
-            target: { projectId: 'p', issueId: 'i' },
+            target: { projectId: hostTask ? 'tasks' : 'p', issueId: 'i' },
+            ...(hostTask ? { task: { state: 'decision' } } : {}),
             title: 'Demo',
             attention: { kind: 'decision', summary: 'Proceed?', attentionId },
           },
@@ -97,6 +99,9 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
   assert.doesNotMatch(formatItems(rows, endpoint), /127\.0\.0\.1/);
   attentionId = 'decision-2';
   assert.equal(newItems(new Set(['decision-1']), (await workgraph(profile, request)).attention()).length, 1);
+  hostTask = true;
+  const task = (await workgraph(profile, request)).attention();
+  assert.match(formatItems(task, endpoint), /workg show tasks\/i/);
   hostId = 'other';
   await assert.rejects(workgraph(profile, request), /Host changed/);
 });

@@ -1,12 +1,14 @@
 ---
 name: board-import
-description: Work with the pi-workgraph board. Put GitHub issues and pull requests on it (an issue starts running as work; a pull request becomes a review card), hand it work on a pull request, and read what it found. Use when the user asks to add, import, pull in, queue, or sweep a repo's issues or pull requests (for example "add the issues in emulate" or "put emulate's open PRs up for review"); asks for anything to be done to a pull request (review, fix, babysit, approve, merge, comment); asks what the board is doing or found; or replies to a message that begins "The board needs you".
+description: Work with Workgraph tasks and the pi-workgraph board. Use for explicit requests to queue a standalone Workgraph task or check its results. Put GitHub issues and pull requests on it (an issue starts running as work; a pull request becomes a review card), hand it work on a pull request, and read what it found. Use when the user asks to add, import, pull in, queue, or sweep a repo's issues or pull requests (for example "add the issues in emulate" or "put emulate's open PRs up for review"); asks for anything to be done to a pull request (review, fix, babysit, approve, merge, comment); asks what the board is doing or found; or replies to a message that begins "The board needs you".
 ---
 
 # Workgraph v1
 
 When `WORKG_PROFILE` is set, use the installed `workg` client exclusively. Stop on host, authorization or connection failures. Keep the token private. Never fall through to a legacy endpoint.
 
+- For explicit requests to queue a standalone Workgraph task, send the user's text on stdin to `workg run --preview --json -`. Show the proposed mode and exact workspace. If ambiguous, ask which one. Confirm inferred targets with the user before submitting. Use the selected action unchanged via `workg submit --json` with the returned host ID and a fresh command UUID. Never infer permission to subscribe a repo, run a scheduled action, or make an external change from a task description.
+- Host task references look like `tasks/t-123abc`. Use the same show, follow and answer commands as for project issues. Their results are in `result`. A standalone task needs no subscription. For a private PR review use `workg review URL --json` even when the repository has no subscription.
 - Read `workg projects --json`, `workg inbox --all --json` and `workg show PROJECT/ISSUE --json`. Match the exact GitHub owner and repository. Resolve an ambiguous target with the requesting person.
 - Send requested links together with `workg import PROJECT URL... --json`. Add `--instructions TEXT` only for explicitly requested work on new PRs. Use `workg follow PROJECT/ISSUE --json` with the user's instructions on stdin for existing work. An explicit read-only review uses `workg review URL --json`.
 - To answer a decision, bind both `--decision ID` and `--version VERSION` from the displayed question and pass instructions on stdin. Stop if the decision changed.
