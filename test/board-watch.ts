@@ -109,6 +109,15 @@ test('a card that newly needs the user is sent once, as plain text in their DM',
   ].join('\n'));
 });
 
+test('a verified change is ready for a decision and has no delivery claim', () => {
+  const item = card({ kind: 'verified', title: 'Fix test', next: 'Checks passed', detail: null,
+    attentionId: 'a1', path: 'workg show tasks/t-123', pullRequest: null });
+  const text = formatItems(newItems(new Set(), [item]), BOARD);
+  assert.match(text, /Reviewed locally/);
+  assert.match(text, /workg show tasks\/t-123/);
+  assert.doesNotMatch(text, /Delivered/);
+});
+
 test('only news is announced: drafts, halts, and cards about to be reviewed are not', async (t) => {
   const f = fixture(t);
   const watch = f.watch();

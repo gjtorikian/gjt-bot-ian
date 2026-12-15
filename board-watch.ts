@@ -51,6 +51,7 @@ const LABELS: Record<string, string> = {
   interrupted: 'Interrupted',
   'review-ready': 'Review ready',
   'review-failed': 'Review did not finish',
+  verified: 'Reviewed locally',
   delivered: 'Delivered',
 };
 
