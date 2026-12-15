@@ -17,7 +17,7 @@ interface FakeClient {
 const ALLOWED = new Set(['UALLOWED']);
 const BOARD = 'http://127.0.0.1:4517';
 
-function card(overrides: Partial<BoardItem> = {}): BoardItem {
+function card(overrides: Partial<BoardItem> = {}) {
   return {
     projectId: 'proj-1',
     project: 'emulate',
@@ -100,22 +100,31 @@ test('a card that newly needs the user is sent once, as plain text in their DM',
   assert.equal(message.parse, 'none');
   assert.equal(message.blocks[0].text.type, 'plain_text');
   assert.equal(message.blocks[0].text.text, [
-    'The board needs you:',
-    '',
-    'Review ready · emulate · Review PR #206: fix(audit-logs)',
-    'Read the review in Activity, then leave your verdict.',
-    '[MEDIUM] Backward pagination skips the previous page.',
+    'The board needs you: Review acme/emulate#206 (emulate-9xc)',
     `${BOARD}/#/issue/proj-1/emulate-9xc`,
   ].join('\n'));
+  assert.equal(message.text, message.blocks[0].text.text);
 });
 
-test('a verified change is ready for a decision and has no delivery claim', () => {
-  const item = card({ kind: 'verified', title: 'Fix test', next: 'Checks passed', detail: null,
-    attentionId: 'a1', path: 'workg show tasks/t-123', pullRequest: null });
+test('Workgraph sends only a task name, including for patch reviews and verified changes', () => {
+  const item = card({ kind: 'verified', title: 'Fix test', attentionId: 'a1', pullRequest: null });
   const text = formatItems(newItems(new Set(), [item]), BOARD);
-  assert.match(text, /Reviewed locally/);
-  assert.match(text, /workg show tasks\/t-123/);
-  assert.doesNotMatch(text, /Delivered/);
+  assert.equal(text, 'The board needs you: Fix test (emulate-9xc)');
+  const review = card({ kind: 'delivered', attentionId: 'a2', project: 'Tasks',
+    title: 'Review https://github.com/acme/emulate/pull/206' });
+  assert.equal(formatItems([review], BOARD), 'The board needs you: Review acme/emulate#206 (emulate-9xc)');
+  const issue = card({ id: 'emulate-17d', kind: 'decision', attentionId: 'a3', pullRequest: null,
+    title: 'Get https://github.com/acme/emulate/pull/234 green\nPrivate instructions' });
+  assert.equal(formatItems([issue], BOARD), 'The board needs you: Get acme/emulate#234 green (emulate-17d)');
+  assert.equal(formatItems([review, issue], BOARD),
+    'The board needs you:\n• Review acme/emulate#206 (emulate-9xc)\n• Get acme/emulate#234 green (emulate-17d)');
+});
+
+test('long titles stay on one line, collapse whitespace and clip at Unicode boundaries', () => {
+  const item = card({ kind: 'decision', attentionId: 'a', title: 'Check\t' + '🍊'.repeat(200) });
+  const text = formatItems([item], BOARD);
+  assert.equal(text, 'The board needs you: Check ' + '🍊'.repeat(77) + '… (emulate-9xc)');
+  assert.equal(formatItems([{ ...item, title: '  ' }], BOARD), 'The board needs you: emulate-9xc');
 });
 
 test('only news is announced: drafts, halts, and cards about to be reviewed are not', async (t) => {
@@ -124,11 +133,11 @@ test('only news is announced: drafts, halts, and cards about to be reviewed are 
   await watch.poll();
   f.board.items = [
     card({ id: 'a', kind: 'draft' }), card({ id: 'b', kind: 'halted' }), card({ id: 'c', kind: 'unreviewed' }),
-    card({ id: 'd', kind: 'decision', next: 'Break compatibility?', detail: 'Break compatibility?' }),
+    card({ id: 'd', kind: 'decision', title: 'Fix tests', pullRequest: null }),
     { nonsense: true },
   ];
   assert.equal(await watch.poll(), 1);
-  assert.match(f.sent()[0] ?? '', /^The board needs you:\n\nNeeds your decision · emulate/);
+  assert.match(f.sent()[0] ?? '', /^The board needs you: Fix tests \(d\)\n/);
 });
 
 test('a card that stopped needing the user and needs them again is announced again', async (t) => {
@@ -149,11 +158,11 @@ test('what was seen survives a restart of the bot', async (t) => {
   const f = fixture(t);
   f.board.items = [card()];
   await f.watch().poll();
-  f.board.items = [card(), card({ id: 'emulate-new', kind: 'escalated', detail: null })];
+  f.board.items = [card(), card({ id: 'emulate-new', kind: 'escalated', title: 'Check migrations', pullRequest: null })];
   // A new process: it reads the file the last one wrote.
   assert.equal(await f.watch().poll(), 1);
-  assert.match(f.sent()[0] ?? '', /Failed · emulate/);
-  assert.doesNotMatch(f.sent()[0] ?? '', /Review ready/);
+  assert.match(f.sent()[0] ?? '', /Check migrations \(emulate-new\)/);
+  assert.doesNotMatch(f.sent()[0] ?? '', /Review/);
 });
 
 test('a board that is down changes nothing, and is mentioned once', async (t) => {
@@ -192,10 +201,10 @@ test('a message Slack did not take is sent again at the next look', async (t) =>
 });
 
 test('newItems and formatItems keep a long list inside one Slack message', () => {
-  const many = Array.from({ length: 40 }, (_, i) => card({ id: `c${i}`, path: `#/issue/proj-1/c${i}`, detail: 'x'.repeat(2_000) }));
+  const many = Array.from({ length: 40 }, (_, i) => card({ id: `c${i}`, path: `#/issue/proj-1/c${i}`, title: 'x'.repeat(2_000), pullRequest: null }));
   assert.equal(newItems(new Set(['proj-1/c0:review-ready']), many).length, 39);
   const text = formatItems(many, BOARD);
   assert.ok(text.length <= 3_000, `message is ${text.length} characters`);
-  assert.match(text, /^The board needs you \(40 cards\):/);
-  assert.match(text, /…and \d+ more on the board: http:\/\/127\.0\.0\.1:4517$/);
+  assert.match(text, /^The board needs you:\n• x+… \(c0\)/);
+  assert.match(text, /…and 35 more$/);
 });

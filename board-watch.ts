@@ -12,10 +12,8 @@ export interface BoardItem {
   id: string;
   title: string;
   kind: string;
-  next: string;
-  detail: string | null;
   pullRequest: string | null;
-  path: string;
+  path?: string;
   attentionId?: string;
 }
 
@@ -37,23 +35,15 @@ export interface BoardWatchOptions {
 const DEFAULT_URL = 'http://127.0.0.1:4517';
 const DEFAULT_POLL_MS = 60_000;
 const FETCH_TIMEOUT_MS = 10_000;
-// Slack refuses a plain-text section longer than this.
-const MAX_TEXT = 2_900;
-const MAX_DETAIL = 700;
+const MAX_TASKS = 5;
 
-// What is worth a message, and what to call it. The kinds left out are not
+// What is worth a message. The kinds left out are not
 // news: a draft or a halt is the user's own doing, and a card with no review
 // yet is about to get one.
-const LABELS: Record<string, string> = {
-  decision: 'Needs your decision',
-  plan: 'Plan ready for approval',
-  escalated: 'Failed',
-  interrupted: 'Interrupted',
-  'review-ready': 'Review ready',
-  'review-failed': 'Review did not finish',
-  verified: 'Reviewed locally',
-  delivered: 'Delivered',
-};
+const ALERTS = new Set([
+  'decision', 'plan', 'escalated', 'interrupted', 'review-ready',
+  'review-failed', 'verified', 'delivered',
+]);
 
 // Polling is on unless BOT_BOARD_POLL_MS is 0. Returns null when it is off.
 // With several allowed users there is no way to guess who the board's owner
@@ -100,8 +90,7 @@ const keyOf = (item: BoardItem) => item.attentionId || oldKey(item);
 function isItem(value: unknown): value is BoardItem {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
-  return ['projectId', 'project', 'id', 'title', 'kind', 'next', 'path'].every((key) => typeof item[key] === 'string')
-    && (item.detail === null || typeof item.detail === 'string')
+  return ['projectId', 'project', 'id', 'title', 'kind', 'path'].every((key) => typeof item[key] === 'string')
     && (item.pullRequest === null || typeof item.pullRequest === 'string');
 }
 
@@ -109,38 +98,36 @@ function isItem(value: unknown): value is BoardItem {
 // board was asked. A card that stopped needing them and needs them again (a
 // second review, say) is new again.
 export function newItems(seen: ReadonlySet<string>, items: readonly BoardItem[]): BoardItem[] {
-  return items.filter((item) => item.kind in LABELS && !seen.has(keyOf(item)));
+  return items.filter((item) => ALERTS.has(item.kind) && !seen.has(keyOf(item)));
 }
 
-function clip(text: string, max: number) {
-  const flat = text.trim();
-  return flat.length > max ? `${flat.slice(0, max).trimEnd()}…` : flat;
+function short(text: string, limit: number) {
+  const chars = Array.from(text.replace(/\s+/g, ' ').trim());
+  return chars.length > limit ? chars.slice(0, limit - 1).join('').trimEnd() + '…' : chars.join('');
 }
 
-// Plain text, so nothing a card holds is read as Slack markup. Each card ends
-// with its address on the board: replying in the thread is how the user asks
-// for something to be done about it.
+// The linked pull request is authoritative. No review text, question,
+// tool output or follow-up instructions belong in a Slack notification.
+function taskName(item: BoardItem): string {
+  const pr = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d*)\/?$/i.exec(item.pullRequest ?? '');
+  const title = pr && (item.kind.startsWith('review-') || /^review\b/i.test(item.title))
+    ? short(`Review ${pr[1]}#${pr[2]}`, 120)
+    : short(item.title.split(/[\r\n]/, 1)[0]!.replace(
+      /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/([1-9]\d*)\b/gi, '$1#$2',
+    ), 84);
+  const id = short(item.id, 40);
+  return title && title !== id ? `${title} (${id})` : id;
+}
+
 export function formatItems(items: readonly BoardItem[], boardUrl: string): string {
-  const head = items.length === 1 ? 'The board needs you:' : `The board needs you (${items.length} cards):`;
-  const blocks: string[] = [];
-  let used = head.length;
-  let left = items.length;
-  for (const item of items) {
-    const lines = [
-      `${LABELS[item.kind] ?? item.kind} · ${item.project} · ${clip(item.title, 160)}`,
-      clip(item.next, 300),
-      ...(item.detail ? [clip(item.detail, MAX_DETAIL)] : []),
-      item.attentionId ? item.path : `${boardUrl}/${item.path}`,
-    ];
-    const block = lines.join('\n');
-    // Always room for the "and N more" line.
-    if (used + block.length + 2 > MAX_TEXT - 60 && blocks.length > 0) break;
-    blocks.push(clip(block, MAX_TEXT - 200));
-    used += block.length + 2;
-    left -= 1;
+  const lines: string[] = [];
+  for (const item of items.slice(0, MAX_TASKS)) {
+    lines.push((items.length > 1 ? '• ' : '') + taskName(item));
+    // Legacy board replies still use the card URL to find the target.
+    if (!item.attentionId && item.path && boardUrl) lines.push(short(`${boardUrl}/${item.path}`, 150));
   }
-  const tail = left > 0 ? [`…and ${left} more on the board: ${items[0]?.attentionId ? "workg inbox" : boardUrl}`] : [];
-  return [head, ...blocks, ...tail].join('\n\n');
+  if (items.length > MAX_TASKS) lines.push(`…and ${items.length - MAX_TASKS} more`);
+  return 'The board needs you:' + (items.length > 1 ? '\n' : ' ') + lines.join('\n');
 }
 
 function escapeSlack(text: string) {
@@ -221,7 +208,7 @@ export function createBoardWatch({ config, client, fetch: fetchFn = fetch, log =
       if (reachable === false) log(`[board] reachable again at ${config.profile ? 'workgraphd' : config.url}`);
       reachable = true;
 
-      const current = new Set(items.filter((item) => item.kind in LABELS).map(keyOf));
+      const current = new Set(items.filter((item) => ALERTS.has(item.kind)).map(keyOf));
       if (seen === null) {
         seen = current;
         saveSeen(config.stateFile, seen);

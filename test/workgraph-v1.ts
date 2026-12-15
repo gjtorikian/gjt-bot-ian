@@ -99,13 +99,13 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
   owner = 'wrong';
   assert.equal(await handler.handle({ ...event, event_ts: '4' }), 'refused');
   const rows = (await workgraph(profile, request)).attention();
-  assert.match(formatItems(rows, endpoint), /workg show p\/i/);
-  assert.doesNotMatch(formatItems(rows, endpoint), /127\.0\.0\.1/);
+  assert.equal(formatItems(rows, endpoint), 'The board needs you: Demo (i)');
+  assert.doesNotMatch(JSON.stringify(rows), /Proceed\?|workg show/);
   attentionId = 'decision-2';
   assert.equal(newItems(new Set(['decision-1']), (await workgraph(profile, request)).attention()).length, 1);
   hostTask = true;
   const task = (await workgraph(profile, request)).attention();
-  assert.match(formatItems(task, endpoint), /workg show tasks\/i/);
+  assert.equal(formatItems(task, endpoint), 'The board needs you: Demo (i)');
   hostId = 'other';
   await assert.rejects(workgraph(profile, request), /Host changed/);
 });

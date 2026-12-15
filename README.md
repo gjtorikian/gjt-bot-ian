@@ -58,12 +58,17 @@ keeps its existing seen state and refuses intake until the host recovers.
 
 ## Board watch
 
-The bot checks once a minute for a new question, a plan awaiting approval,
-a completed or failed review, an interrupted run or a pull request to merge.
-With `WORKG_PROFILE` it reads `/api/v1/work` and sends a DM with a
-`workg show PROJECT/ISSUE` reference. The legacy dashboard uses
-`/api/attention` and links to the card. Reply in the thread to ask the
-board-import skill for a follow-up.
+The full bot checks once a minute for new items that need you. With
+`WORKG_PROFILE` it reads `/api/v1/work` and sends a short DM.
+
+```text
+The board needs you: Review example/demo#91 (demo-9xc)
+```
+
+Each task shows its short title followed by the ID in parentheses. The DM lists up to five
+items and counts any others. Open **Rex → Workgraph → Inbox** for questions,
+findings and next steps. The legacy dashboard uses `/api/attention` and
+includes the card address for replies.
 
 - The first poll seeds `~/.gjt-bot-ian/board-seen.json` without sending
   alerts. Later restarts use this file to identify new requests.

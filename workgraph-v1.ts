@@ -32,7 +32,7 @@ interface Snapshot {
     target: { projectId: string; issueId: string; version: string };
     actions: string[];
     title: string;
-    attention?: { attentionId: string; kind: string; summary: string };
+    attention?: { attentionId: string; kind: string };
     pullRequest?: { url: string; headSha?: string };
   }>;
 }
@@ -74,16 +74,13 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
           id: target.issueId,
           title,
           kind: attention.kind,
-          next: attention.summary,
-          detail: null,
           pullRequest: pullRequest?.url ?? null,
           attentionId: attention.attentionId,
-          path: 'workg show ' + p.id + '/' + target.issueId,
         },
       ];
     });
   }
-  // Resolve one exact URL on the host, even for an unsubscribed patch review.
+  // The host resolves one exact URL and binds any named checkout to the review.
   // Never send the surrounding Slack conversation to an agent.
   async function planPull(url: string, projectId?: string) {
     const { choices } = await request('/task-plans', { hostId, description: 'review ' + url });
