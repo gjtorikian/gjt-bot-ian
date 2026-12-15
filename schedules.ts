@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { warningText } from './emoji.ts';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { NotifyClient } from './local-api.ts';
@@ -50,6 +51,7 @@ export type ScheduledAsk = (
 ) => Promise<PiResult>;
 
 export interface SchedulesOptions {
+  warningEmoji?: string;
   config: SchedulesConfig;
   client: NotifyClient;
   ask: ScheduledAsk;
@@ -279,7 +281,7 @@ function loadState(file: string): RunState {
 }
 
 // One scheduler. `tick` looks at the statements one time; `start` keeps looking.
-export function createSchedules({ config, client, ask, now = () => new Date(), log = console.log }: SchedulesOptions) {
+export function createSchedules({ config, client, ask, warningEmoji, now = () => new Date(), log = console.log }: SchedulesOptions) {
   const state = loadState(config.stateFile);
   const running = new Set<string>();
   const reported = new Set<string>();
@@ -333,7 +335,7 @@ export function createSchedules({ config, client, ask, now = () => new Date(), l
         const result = await ask(scheduledPrompt(schedule), key, undefined, { BOT_SCHEDULED_RUN: schedule.id });
         text = `${title}\n\n${result.text}\n\n${result.footer}`;
       } catch (err) {
-        text = `:warning: ${title}\n\n${err instanceof Error ? err.message : String(err)}`;
+        text = warningText(`${title}\n\n${err instanceof Error ? err.message : String(err)}`, warningEmoji);
       }
 
       try {

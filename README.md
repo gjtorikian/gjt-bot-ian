@@ -1,9 +1,9 @@
 # gjt-bot-ian
 
-A Slack bot connected to pi on your laptop. For silent emoji intake run
-`npm run reactions` (see [Board reactions](#board-reactions)). For chat and
-scheduled jobs run `npm start` instead. Channel requests
-require an @mention; authorized users can also DM the bot directly.
+A Slack bot connected to pi on your laptop. [React directly to a channel
+message](#board-reactions) to start work or review a PR. Both `npm start`
+and `npm run reactions` handle reactions. Only chat requests in a channel
+require an @mention. The full bot also accepts chat by DM.
 
 ## Workflows
 
@@ -75,49 +75,65 @@ board-import skill for a follow-up.
 
 ## Board reactions
 
-For silent Workgraph intake start **one listener** instead of the full bot.
-Keep `npm start` stopped. Reaction mode registers no chat handler, DM sender,
-board watcher, local API or scheduled work. It requires the private
-`WORKG_PROFILE`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and one member ID in
-`SLACK_ALLOWED_USERS`. Configure `.env` (mode 600) with these example choices.
+In a channel the app has joined, add your review reaction to the existing
+post or thread reply with one open GitHub PR link. A teammate or the GitHub
+app can be the author. The bot checks who added the reaction and reads the
+exact message you reacted to. No repost, DM or @mention is needed.
 
-```sh
-BOT_BOARD_REVIEW_EMOJI=eyes
-BOT_BOARD_WORK_EMOJI=hammer_and_wrench
-```
+Run **one listener**. If `npm start` is already running with the Workgraph
+profile and triggers configured, you're ready. It also runs chat, board
+notifications and scheduled jobs. Choose `npm run reactions` for reactions
+alone, with all Slack writes disabled.
+
+Set `WORKG_PROFILE`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`, your own member ID
+in `SLACK_ALLOWED_USERS` and at least one trigger in your private `.env` (mode 600).
+Use a Slack emoji name with or without surrounding colons. Leave a value
+blank or unset to disable it. There are no defaults. If you enable both
+triggers, pick different names. Restart the listener after changes.
+
+| Variable | Trigger |
+| --- | --- |
+| `BOT_BOARD_REVIEW_EMOJI` | Review a PR privately |
+| `BOT_BOARD_WORK_EMOJI` | Start work |
 
 The app uses Socket Mode and the `reaction_added` event. Give it
 `reactions:read` and history access to the conversations you want. Install
 changes to the manifest in your workspace and invite the app to the channel.
-Start with a direct message to the app if channel access is unclear.
 
-1. Run `npm run reactions -- --preview`. React to an open PR link with 👀.
-   The listener resolves the current head and logs the proposed command
-   without starting a task. Stop the preview with Ctrl-C.
-2. Run `npm run reactions` to accept live commands. Use a fresh reaction.
-   Check `workg status` for last contact and outcome. Open Rex's Workgraph
-   Inbox to see the result. The listener sends no Slack replies or emoji.
-3. Stop with Ctrl-C. Removing a reaction does not cancel work that has already
-   started. Use Workgraph to halt it. Restart the listener after login.
+To preview first, run `npm run reactions -- --preview` on its own. React in
+the channel and check the proposed command in the terminal. Stop the preview
+with Ctrl-C, start your chosen live listener and add a fresh reaction.
+
+Check **Rex → Workgraph → Inbox** or `workg inbox`. Both listeners log the
+receipt or refusal reason in their terminal. The reaction handler posts no
+reply or acknowledgment. With `npm run reactions`, `workg status` also shows
+the active triggers and last outcome. Removing the emoji leaves accepted
+work running. Use Workgraph to stop it.
 
 | Reaction | Result |
 | --- | --- |
-| 👀 on a PR | Queue a private review pinned to the current GitHub head. Outside subscriptions the host can review just the patch, with no tools. |
-| 🛠️ on an issue | Import it into the subscribed owner/repository. Existing issues are deduplicated. |
-| 🛠️ on a PR | Start local edits with checks and independent review. Carry over completed review findings. Refuse if busy or the reviewed commit changed. |
-| 🛠️ on your own `demo: do this` | Start work for that exact subscribed name or `owner/repo`. Prefixes from other authors stay tool-free. |
-| 🛠️ on plain text | Request a private scratch task. Your own message can use tools with your host permissions. Someone else's plain message gets a tool-free response. |
+| Review on a PR | Queue a private review pinned to the current GitHub head. A subscribed project or a unique named checkout matching the GitHub owner and repo supplies read-only file tools. Otherwise the reviewer sees only the patch. |
+| Work on an issue | Import it into the subscribed owner/repository. Existing issues are deduplicated. |
+| Work on a PR | Start local edits with checks and independent review. Carry over completed review findings. Refuse if busy or the reviewed commit changed. |
+| Work on your own `demo: do this` | Start work for that exact subscribed name or `owner/repo`. Prefixes from other authors stay tool-free. |
+| Work on plain text | Request a private scratch task. Your own message can use tools with your host permissions. Someone else's plain message gets a tool-free response. |
 
-Use one target per message. Thread replies are read by exact timestamp.
-Intake uses the message you reacted to. It ignores unrelated unfurl bodies.
+Use one target per message. The bot ignores unrelated links in unfurl bodies.
 Use only requests and repos you trust. A live reaction may spend money on
 model usage. Nothing here authorizes a push, GitHub comment, approval or
 merge. A duplicate delivery of the same event looks up the original receipt.
 If intake is unconfirmed inspect the listener log and `workg command UUID`.
 
-The full bot uses the same private reaction adapter when a profile is set.
-Without a profile the legacy board integration supports link imports only and
-acknowledges them with a thumbs up. Reaction-only mode never uses that path.
+The full bot also accepts optional emoji names in `.env`. Leave these unset
+for silent denials and acknowledgments and plain-text error messages.
+
+| Variable | Applies to |
+| --- | --- |
+| `BOT_BOARD_ACK_EMOJI` | Acknowledge a successful legacy link import, only when `WORKG_PROFILE` is unset |
+| `BOT_DENIED_EMOJI` | React to a chat request from a user outside the allowlist |
+| `BOT_WARNING_EMOJI` | Prefix an error in a chat reply or scheduled DM |
+
+Reaction-only mode never writes to Slack, even with these variables set.
 
 ## Scheduled statements
 

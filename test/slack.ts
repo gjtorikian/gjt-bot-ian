@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import type { App } from '@slack/bolt';
 import type { PiResult, ProgressHandler } from '../pi-events.ts';
+import { emojiName } from '../emoji.ts';
 import { registerSlackHandlers, threadPrompt } from '../slack.ts';
 
 // Slack payloads are inspected loosely here; slack.ts checks them against the SDK's types.
@@ -18,7 +19,8 @@ const ROOT = {
   text: `README sync: <${PR_URL}|#42>`,
 };
 
-function fixture(t: TestContext, pages: object[] = [{ ok: true, messages: [ROOT], has_more: false }]) {
+function fixture(t: TestContext, pages: object[] = [{ ok: true, messages: [ROOT], has_more: false }],
+  emojis: { deniedEmoji?: string; warningEmoji?: string } = {}) {
   const handlers = new Map<string, Handler>();
   // Only the two registration methods the bot uses.
   const app = {
@@ -37,7 +39,7 @@ function fixture(t: TestContext, pages: object[] = [{ ok: true, messages: [ROOT]
   };
   const say = t.mock.fn<SlackCall>(async () => ({ ts: '1789478073.000000' }));
   const ask = t.mock.fn<Ask>(async () => ({ text: 'reply', footer: 'usage' }));
-  registerSlackHandlers(app, { allowedUsers: new Set(['UALLOWED']), ask });
+  registerSlackHandlers(app, { allowedUsers: new Set(['UALLOWED']), ask, ...emojis });
   return {
     client, say, ask,
     async send(event: { type: string; [field: string]: unknown }) {
@@ -128,7 +130,7 @@ for (const failed of [false, true]) {
     await response;
     assert.equal(client.chat.update.mock.callCount(), 2);
     assert.equal(client.chat.update.mock.calls[1].arguments[0].text, failed
-      ? ':warning: Workflow review-123 was left in the background.'
+      ? 'Workflow review-123 was left in the background.'
       : 'Completed review\n\nusage');
   });
 }
@@ -140,7 +142,17 @@ test('unauthorized users and bot messages cannot fetch thread history or invoke 
   await send({ type: 'message', channel_type: 'im', channel: 'DDIRECT', user: 'UBOT', bot_id: 'BBOT', ts: REQUEST_TS, text: 'reply' });
   assert.equal(client.conversations.replies.mock.callCount(), 0);
   assert.equal(ask.mock.callCount(), 0);
+  assert.equal(client.reactions.add.mock.callCount(), 0);
+});
+
+test('an access denial can use an explicitly configured reaction', async (t) => {
+  const { send, client, ask } = fixture(t, undefined, { deniedEmoji: emojiName({ BOT_DENIED_EMOJI: 'restricted' }, 'BOT_DENIED_EMOJI') });
+  await send(mention('approve', { user: 'USTRANGER' }));
+  assert.equal(ask.mock.callCount(), 0);
   assert.equal(client.reactions.add.mock.callCount(), 1);
+  assert.equal(client.reactions.add.mock.calls[0].arguments[0].name, 'restricted');
+  assert.equal(emojiName({}, 'BOT_DENIED_EMOJI'), undefined);
+  assert.throws(() => emojiName({ BOT_WARNING_EMOJI: 'oops: @here' }, 'BOT_WARNING_EMOJI'), /BOT_WARNING_EMOJI/);
 });
 
 test('pagination includes other participants, but excludes the request, future messages, and our progress', async (t) => {
@@ -177,9 +189,9 @@ for (const [name, response] of [
 ] satisfies [string, object][]) {
   test(`${name} reports a problem without asking pi to guess`, async (t) => {
     t.mock.method(console, 'error', () => {});
-    const { send, client, ask } = fixture(t, [response]);
+    const { send, client, ask } = fixture(t, [response], { warningEmoji: emojiName({ BOT_WARNING_EMOJI: ' :custom_alert: ' }, 'BOT_WARNING_EMOJI') });
     await send(mention('approve and label'));
     assert.equal(ask.mock.callCount(), 0);
-    assert.match(client.chat.update.mock.calls.at(-1)?.arguments[0].text, /^:warning:/);
+    assert.match(client.chat.update.mock.calls.at(-1)?.arguments[0].text, /^:custom_alert: /);
   });
 }

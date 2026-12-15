@@ -5,6 +5,7 @@ import { localApiClient, localApiConfig, startLocalApi } from './local-api.ts';
 import { boardWatchConfig, createBoardWatch } from './board-watch.ts';
 import { boardReactionsConfig, createBoardReactions } from './board-reactions.ts';
 import { createSchedules, schedulesConfig } from './schedules.ts';
+import { emojiName } from './emoji.ts';
 
 // Fail closed: with no allowlist configured, the bot answers nobody.
 // Everyone on this list gets full tool access to this laptop through pi.
@@ -19,6 +20,8 @@ const localConfig = localApiConfig(process.env, ALLOWED);
 const boardConfig = boardWatchConfig(process.env, ALLOWED);
 const reactionsConfig = boardReactionsConfig(process.env);
 const scheduleConfig = schedulesConfig(process.env, ALLOWED);
+const warningEmoji = emojiName(process.env, 'BOT_WARNING_EMOJI');
+const deniedEmoji = emojiName(process.env, 'BOT_DENIED_EMOJI');
 
 const app = new App({
   token: process.env.SLACK_BOT_TOKEN,
@@ -34,11 +37,13 @@ const app = new App({
 // Scheduled statements run through the same pi as a Slack request. With no
 // statement saved, nothing runs.
 const schedules = createSchedules({
+  warningEmoji,
   config: scheduleConfig, client: localApiClient(process.env.SLACK_BOT_TOKEN), ask,
 });
 
 registerSlackHandlers(app, {
   allowedUsers: ALLOWED,
+  deniedEmoji, warningEmoji,
   // A reply under the result of a scheduled run continues that run's session.
   ask: (prompt, key, onProgress) => ask(prompt, schedules.sessionKey(key), onProgress),
 });
@@ -67,4 +72,4 @@ if (boardConfig) {
   createBoardWatch({ config: boardConfig, client: localApiClient(process.env.SLACK_BOT_TOKEN) }).start();
 }
 schedules.start();
-console.log(`⚡️ gjt-bot-ian connected — allowlist: ${[...ALLOWED].join(', ')}`);
+console.log(`gjt-bot-ian connected — allowlist: ${[...ALLOWED].join(', ')}`);

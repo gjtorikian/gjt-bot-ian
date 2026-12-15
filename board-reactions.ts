@@ -1,9 +1,9 @@
 import { IntakeError, workgraph, type ReactionIntent } from './workgraph-v1.ts';
 import type { webApi } from '@slack/bolt';
 import { boardUrl } from './board-watch.ts';
+import { emojiName } from './emoji.ts';
 
-// Workgraph intake has no Slack writes. The retired dashboard's import and
-// thumbs-up behaviour is available only when using its legacy URL.
+// Only the legacy dashboard supports an optional acknowledgment.
 
 export interface BoardReactionsConfig {
   profile?: string;
@@ -12,6 +12,7 @@ export interface BoardReactionsConfig {
   // not set, so that kind of request is not accepted.
   review: string | null;
   work: string | null;
+  ack?: string;
 }
 
 // The fields of a reaction_added event that matter here.
@@ -39,7 +40,6 @@ export interface BoardReactionsOptions {
 
 export type ReactionOutcome = 'ignored' | 'refused' | 'imported' | 'preview';
 
-const ACK = '+1';
 const ASK_TIMEOUT_MS = 10_000;
 // The board resolves every link through gh before it answers.
 const IMPORT_TIMEOUT_MS = 60_000;
@@ -50,26 +50,16 @@ const IMPORT_TIMEOUT_MS = 60_000;
 export const PULL_REQUEST_WORK =
   'Review this pull request, address the findings locally and run the checks. Keep changes local for independent review. Do not push, publish, approve, merge or comment.';
 
-// Slack emoji names: lowercase letters, digits, and a few marks, such as
-// "memo", "+1", or "heavy_check_mark".
-const EMOJI_NAME = /^[a-z0-9_+-]+$/;
-
 // There are no default emoji. An emoji is accepted only when the user has
 // named it; with neither named, this returns null and the bot hears no
 // reactions.
 export function boardReactionsConfig(env: Record<string, string | undefined>): BoardReactionsConfig | null {
-  const review = emojiName(env.BOT_BOARD_REVIEW_EMOJI, 'BOT_BOARD_REVIEW_EMOJI');
-  const work = emojiName(env.BOT_BOARD_WORK_EMOJI, 'BOT_BOARD_WORK_EMOJI');
+  const review = emojiName(env, 'BOT_BOARD_REVIEW_EMOJI') ?? null;
+  const work = emojiName(env, 'BOT_BOARD_WORK_EMOJI') ?? null;
   if (review === null && work === null) return null;
   if (review === work) throw new Error('BOT_BOARD_REVIEW_EMOJI and BOT_BOARD_WORK_EMOJI must name different emoji.');
-  return { url: boardUrl(env), review, work, ...(env.WORKG_PROFILE ? { profile: env.WORKG_PROFILE } : {}) };
-}
-
-function emojiName(raw: string | undefined, name: string): string | null {
-  const value = (raw ?? '').trim().replace(/^:|:$/g, '');
-  if (value === '') return null;
-  if (!EMOJI_NAME.test(value)) throw new Error(`${name} must be an emoji name such as memo, without colons.`);
-  return value;
+  const ack = !env.WORKG_PROFILE && emojiName(env, 'BOT_BOARD_ACK_EMOJI');
+  return { url: boardUrl(env), review, work, ...(ack ? { ack } : {}), ...(env.WORKG_PROFILE ? { profile: env.WORKG_PROFILE } : {}) };
 }
 
 // A GitHub issue or pull request link, as written in the message.
@@ -200,10 +190,11 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
   }
 
   async function acknowledge(channel: string, timestamp: string) {
+    if (config.profile || !config.ack) return;
     try {
-      await client.reactions.add?.({ channel, timestamp, name: ACK });
+      await client.reactions.add?.({ channel, timestamp, name: config.ack });
     } catch (caught) {
-      // A second delivery of the same event finds the thumbs up in place.
+      // A second delivery can find an existing acknowledgment.
       const err = caught as Error & { data?: { error?: string } };
       if (err.data?.error !== 'already_reacted') log('[board] reaction.ack.error');
     }
@@ -262,7 +253,7 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
       return refuse(config.profile ? 'Workgraph profile unavailable' : `board unreachable at ${config.url}`);
     }
     // Everything or nothing: a link whose repo is not on the board stops the
-    // rest, so a thumbs up never means "some of them".
+    // rest, so an acknowledgment always covers the whole message.
     const groups = new Map<string, { project: Project; urls: string[]; pulls: boolean }>();
     for (const link of links) {
       const project = projectFor(known, link.repo);

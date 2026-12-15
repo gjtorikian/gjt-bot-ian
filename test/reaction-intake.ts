@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { PULL_REQUEST_WORK, createBoardReactions, reactionIntent } from '../board-reactions.ts';
+import { PULL_REQUEST_WORK, boardReactionsConfig, createBoardReactions, reactionIntent } from '../board-reactions.ts';
+import { localApiClient } from '../local-api.ts';
 
 const pr = 'https://github.com/example/demo/pull/98';
 const issue = 'https://github.com/example/demo/issues/7';
@@ -11,8 +12,8 @@ const project = { projectId: 'demo-id', name: 'demo', githubRepository: 'example
 const who = 'UME';
 const headSha = 'a'.repeat(40);
 const target = { projectId: project.projectId, issueId: 'i', version: 'v1' };
-const event = { user: who, reaction: 'eyes', event_ts: '12', item: { type: 'message', ts: '11', channel: 'CD' } };
-const work = { ...event, reaction: 'hammer_and_wrench' };
+const event = { user: who, reaction: 'team_review', event_ts: '12', item: { type: 'message', ts: '11', channel: 'CD' } };
+const work = { ...event, reaction: 'start-work' };
 
 function fixture(t: TestContext, preview = false) {
   const dir = mkdtempSync(join(tmpdir(), 'reactions-'));
@@ -50,12 +51,21 @@ function fixture(t: TestContext, preview = false) {
     return receipt(data.commandId);
   };
   const { handle } = createBoardReactions({
-    config: { profile, url: '', work: 'hammer_and_wrench', review: 'eyes' },
+    config: boardReactionsConfig({
+      WORKG_PROFILE: profile, BOT_BOARD_REVIEW_EMOJI: ':' + event.reaction + ':',
+      BOT_BOARD_WORK_EMOJI: work.reaction, BOT_BOARD_ACK_EMOJI: 'received',
+    })!,
     allowedUsers: new Set([who]), preview, fetch, log: (s) => f.logs.push(s),
-    client: { reactions: {
-      get: async (query) => { f.reads.push(query); return { ok: true, channel: 'CD', message: f.message }; },
-      add: async () => { f.writes++; return { ok: true }; },
-    } },
+    // Exercise the full bot's Slack client, replacing only its HTTP transport.
+    client: localApiClient('test-only', { fetch: async (url, init) => {
+      if (String(url) !== 'https://slack.com/api/reactions.get') {
+        f.writes++;
+        throw new Error('Unexpected Slack request');
+      }
+      const query = Object.fromEntries(new URLSearchParams(String(init?.body)));
+      f.reads.push(query);
+      return Response.json({ ok: true, type: 'message', channel: query.channel, message: f.message });
+    } }),
   });
   t.after(() => assert.equal(f.writes, 0));
   return { ...f, handle };
@@ -74,13 +84,49 @@ test('private review reads the exact reply, pins the head and reuses its receipt
   assert.equal(await f.handle({ ...event, event_ts: '13' }), 'refused');
   assert.equal(f.commands.length, 1);
 });
+
+test('my reaction on a teammate’s channel reply reviews only the linked PR', async (t) => {
+  const f = fixture(t);
+  const item = { type: 'message', channel: 'CENGINEERING', ts: '1789000000.000200' };
+  Object.assign(f.message, {
+    user: 'UCOLLEAGUE', ts: item.ts, thread_ts: '1789000000.000100',
+    text: 'Private context. Could someone check <' + pr + '|#98>?',
+  });
+  const reaction = { ...event, item, item_user: 'UCOLLEAGUE' };
+  assert.equal(await f.handle(reaction), 'imported');
+  assert.deepEqual(f.reads, [{ channel: item.channel, timestamp: item.ts }]);
+  assert.deepEqual(f.plans, [{ hostId: 'h', description: 'review ' + pr }]);
+  assert.deepEqual(f.commands[0].action, f.review);
+  assert.doesNotMatch(JSON.stringify([f.commands, f.logs]), /Private context|UCOLLEAGUE|CENGINEERING/);
+  const someoneElseReacted = { ...reaction, user: 'UCOLLEAGUE', item_user: who };
+  assert.equal(await f.handle(someoneElseReacted), 'ignored');
+  assert.equal(f.reads.length, 1);
+  assert.equal(f.commands.length, 1);
+});
+
+test('a GitHub app post can be reviewed or worked on in place without an item_user or a mention', async (t) => {
+  const f = fixture(t);
+  const item = { type: 'message', channel: 'CENGINEERING', ts: '1789000000.000300' };
+  Object.assign(f.message, {
+    user: undefined, bot_id: 'BGITHUB', ts: item.ts, text: '',
+    attachments: [{ title_link: pr, text: 'Related issue ' + issue }],
+  });
+  assert.equal(await f.handle({ ...event, item }), 'imported');
+  assert.deepEqual(f.commands[0].action, f.review);
+  assert.equal(await f.handle({ ...work, item, event_ts: '13' }), 'imported');
+  assert.deepEqual(f.commands[1].action, { kind: 'import', projectId: project.projectId, urls: [pr], instructions: PULL_REQUEST_WORK });
+  assert.equal(f.commands.length, 2);
+});
+
 test('other reactors and emoji cause no Slack reads or host actions', async (t) => {
   const f = fixture(t);
   assert.equal(await f.handle({ ...event, user: 'UOTHER' }), 'ignored');
   assert.equal(await f.handle({ ...event, reaction: 'memo' }), 'ignored');
+  assert.equal(await f.handle({ ...event, reaction: 'eyes' }), 'ignored');
+  assert.equal(await f.handle({ ...event, reaction: 'hammer_and_wrench' }), 'ignored');
   assert.equal(f.reads.length + f.commands.length, 0);
 });
-test('outside subscriptions only a private patch review can run for the linked repo', async (t) => {
+test('outside subscriptions the host can select a private patch review', async (t) => {
   const f = fixture(t);
   f.projects.length = 0;
   f.review.projectId = 'tasks';
@@ -88,6 +134,16 @@ test('outside subscriptions only a private patch review can run for the linked r
   assert.equal(await f.handle(work), 'refused');
   assert.equal(f.commands.length, 1);
   assert.equal(f.commands[0].action.projectId, 'tasks');
+});
+test('a named workspace keeps the host binding for reviews and grants no project work', async (t) => {
+  const f = fixture(t);
+  f.projects.length = 0;
+  Object.assign(f.review, { projectId: 'tasks', workspaceVersion: 'named-checkout-version' });
+  assert.equal(await f.handle(event), 'imported');
+  assert.equal(await f.handle(work), 'refused');
+  assert.equal(f.commands.length, 1);
+  assert.deepEqual(f.commands[0].action, f.review);
+  assert.equal(f.commands[0].action.paths, undefined);
 });
 test('work imports an issue, imports a fresh PR with local instructions, and can use existing findings', async (t) => {
   const f = fixture(t);

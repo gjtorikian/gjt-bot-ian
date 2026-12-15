@@ -1,5 +1,6 @@
 import type { App, SayFn, webApi } from '@slack/bolt';
 import type { PiResult, ProgressHandler, ProgressUpdate } from './pi-events.ts';
+import { warningText } from './emoji.ts';
 
 const MAX_THREAD_PAGES = 10;
 const MAX_CONTEXT_BYTES = 64_000;
@@ -116,8 +117,10 @@ function progressReporter(client: webApi.WebClient, channel: string, ts: string)
   };
 }
 
-export function registerSlackHandlers(app: App, { allowedUsers, ask }: {
+export function registerSlackHandlers(app: App, { allowedUsers, ask, deniedEmoji, warningEmoji }: {
   allowedUsers: ReadonlySet<string>;
+  deniedEmoji?: string;
+  warningEmoji?: string;
   ask: (prompt: string, key: string, onProgress: ProgressHandler) => Promise<PiResult>;
 }) {
   async function respond(event: SlackRequest, { say, client, context = {} }: {
@@ -128,8 +131,9 @@ export function registerSlackHandlers(app: App, { allowedUsers, ask }: {
     if (event.bot_id || event.user === context.botUserId) return;
     const { user, channel, ts, thread_ts } = event;
     if (!user || !allowedUsers.has(user)) {
+      if (!deniedEmoji) return;
       try {
-        await client.reactions.add({ channel, timestamp: ts, name: 'face_with_rolling_eyes' });
+        await client.reactions.add({ channel, timestamp: ts, name: deniedEmoji });
       } catch (caught) {
         const err = caught as SlackError;
         if (err.data?.error !== 'already_reacted') console.error(`reactions.add failed: ${err.data?.error ?? err.message}`);
@@ -157,7 +161,7 @@ export function registerSlackHandlers(app: App, { allowedUsers, ask }: {
       const err = caught as SlackError;
       await progress.finish();
       console.error(`Slack request failed: ${err.data?.error ?? err.message}`);
-      await client.chat.update({ channel, ts: placeholder, text: `:warning: ${err.message}` });
+      await client.chat.update({ channel, ts: placeholder, text: warningText(err.message, warningEmoji) });
     }
   }
 

@@ -23,7 +23,7 @@ function reaction(overrides: Partial<ReactionEvent> = {}): ReactionEvent {
 }
 
 // A Slack whose message the test sets, and a board that records what it is sent.
-function fixture(t: TestContext, message: unknown = { ts: '1700000000.000100', text: `look at <${PR}|#206>` }) {
+function fixture(t: TestContext, message: unknown = { ts: '1700000000.000100', text: `look at <${PR}|#206>` }, ack = ':received:') {
   const client: FakeClient = {
     conversations: { replies: t.mock.fn<SlackCall>(async () => ({ ok: true, messages: message ? [message] : [] })) },
     reactions: { add: t.mock.fn<SlackCall>(async () => ({ ok: true })) },
@@ -48,11 +48,11 @@ function fixture(t: TestContext, message: unknown = { ts: '1700000000.000100', t
   }) as typeof fetch;
   const logs: string[] = [];
   const reactions = createBoardReactions({
-    config: { url: BOARD, review: 'memo', work: 'exclamation' },
+    config: boardReactionsConfig({ BOT_BOARD_REVIEW_EMOJI: 'memo', BOT_BOARD_WORK_EMOJI: 'exclamation', BOT_BOARD_ACK_EMOJI: ack })!,
     allowedUsers: ALLOWED, client, fetch: fetchFn, log: (line) => logs.push(line),
   });
-  const thumbs = () => client.reactions.add.mock.calls.map((call) => call.arguments[0]);
-  return { board, client, logs, reactions, thumbs };
+  const acks = () => client.reactions.add.mock.calls.map((call) => call.arguments[0]);
+  return { board, client, logs, reactions, acks };
 }
 
 test('there are no default emoji: nothing named means nothing heard, and bad names fail closed', () => {
@@ -67,6 +67,14 @@ test('there are no default emoji: nothing named means nothing heard, and bad nam
     { BOT_BOARD_REVIEW_EMOJI: 'rocket', BOT_BOARD_WORK_EMOJI: 'rocket' },
     { BOT_BOARD_WORK_EMOJI: 'rocket', PWUI_URL: 'ftp://board' },
   ]) assert.throws(() => boardReactionsConfig(env));
+});
+
+test('legacy imports are silent unless an acknowledgment is configured', async (t) => {
+  const f = fixture(t, undefined, ' ');
+  assert.equal(await f.reactions.handle(reaction()), 'imported');
+  assert.equal(f.acks().length, 0);
+  assert.equal(boardReactionsConfig({ BOT_BOARD_ACK_EMOJI: 'received' }), null);
+  assert.throws(() => boardReactionsConfig({ BOT_BOARD_REVIEW_EMOJI: 'memo', BOT_BOARD_ACK_EMOJI: 'bad name' }), /BOT_BOARD_ACK_EMOJI/);
 });
 
 test('an emoji that is not named is not accepted, even when the other one is', async (t) => {
@@ -104,11 +112,11 @@ test('a repo matches the project with its name, exactly or else alone in lowerca
   assert.equal(projectFor(projects, 'other'), null);
 });
 
-test('the review emoji sends a pull request as a review card and leaves a thumbs up', async (t) => {
+test('the review emoji sends a pull request as a review card and leaves an acknowledgment', async (t) => {
   const f = fixture(t);
   assert.equal(await f.reactions.handle(reaction()), 'imported');
   assert.deepEqual(f.board.imports, [{ id: 'proj-1', body: { urls: [PR] } }]);
-  assert.deepEqual(f.thumbs(), [{ channel: 'C0CHANNEL', timestamp: '1700000000.000100', name: '+1' }]);
+  assert.deepEqual(f.acks(), [{ channel: 'C0CHANNEL', timestamp: '1700000000.000100', name: 'received' }]);
   assert.match(f.logs.join('\n'), /reaction\.imported emulate: 1 created, 0 already there/);
   // The message itself was asked for, not its thread.
   assert.deepEqual(f.client.conversations.replies.mock.calls[0]?.arguments[0], { channel: 'C0CHANNEL', ts: '1700000000.000100', limit: 1 });
@@ -118,7 +126,7 @@ test('the work emoji sends issues as work, and pull requests as work with instru
   const f = fixture(t, { ts: '1700000000.000100', text: `${ISSUE} then ${PR}` });
   assert.equal(await f.reactions.handle(reaction({ reaction: 'exclamation' })), 'imported');
   assert.deepEqual(f.board.imports, [{ id: 'proj-1', body: { urls: [ISSUE, PR], instructions: PULL_REQUEST_WORK } }]);
-  assert.equal(f.thumbs().length, 1);
+  assert.equal(f.acks().length, 1);
 
   // Issues alone carry no instructions: an issue runs on its own text.
   const g = fixture(t, { ts: '1700000000.000100', text: ISSUE });
@@ -130,7 +138,7 @@ test('the review emoji on an issue is refused: an issue cannot be a review card'
   const f = fixture(t, { ts: '1700000000.000100', text: ISSUE });
   assert.equal(await f.reactions.handle(reaction()), 'refused');
   assert.equal(f.board.imports.length, 0);
-  assert.equal(f.thumbs().length, 0);
+  assert.equal(f.acks().length, 0);
   assert.match(f.logs.join('\n'), /refused \(no pull request link\)/);
 });
 
@@ -144,7 +152,7 @@ test('reactions from others, other emoji, and non-messages are ignored without a
   assert.deepEqual(f.logs, []);
 });
 
-test('a message with no link, or one the bot cannot read, gets no thumbs up', async (t) => {
+test('a message with no link, or one the bot cannot read, gets no acknowledgment', async (t) => {
   const f = fixture(t, { ts: '1700000000.000100', text: 'nothing to see' });
   assert.equal(await f.reactions.handle(reaction({ reaction: 'exclamation' })), 'refused');
   assert.match(f.logs.join('\n'), /no issue or pull request link/);
@@ -156,44 +164,44 @@ test('a message with no link, or one the bot cannot read, gets no thumbs up', as
   const h = fixture(t);
   h.client.conversations.replies.mock.mockImplementation(async () => { throw new Error('missing_scope'); });
   assert.equal(await h.reactions.handle(reaction()), 'refused');
-  assert.equal(h.thumbs().length, 0);
+  assert.equal(h.acks().length, 0);
 });
 
 test('links go to their own repos, and a repo not on the board stops everything', async (t) => {
   const f = fixture(t, { ts: '1700000000.000100', text: `${PR} https://github.com/acme/radar/pull/9` });
   assert.equal(await f.reactions.handle(reaction()), 'imported');
   assert.deepEqual(f.board.imports.map((one) => one.id), ['proj-1', 'proj-2']);
-  assert.equal(f.thumbs().length, 1);
+  assert.equal(f.acks().length, 1);
 
   const g = fixture(t, { ts: '1700000000.000100', text: `${PR} https://github.com/acme/unknown/pull/1` });
   assert.equal(await g.reactions.handle(reaction()), 'refused');
   assert.equal(g.board.imports.length, 0);
-  assert.equal(g.thumbs().length, 0);
+  assert.equal(g.acks().length, 0);
   assert.match(g.logs.join('\n'), /no board project named unknown/);
 });
 
-test('a link already on the board still earns a thumbs up; an objection or a dead board does not', async (t) => {
+test('a link already on the board still earns an acknowledgment; an objection or a dead board does not', async (t) => {
   const f = fixture(t);
   f.board.reply = { created: [], skipped: [PR], existing: [{ ref: 'github-pr:acme/emulate#206', id: 'emulate-1' }], started: [], notes: [] };
   assert.equal(await f.reactions.handle(reaction()), 'imported');
-  assert.equal(f.thumbs().length, 1);
+  assert.equal(f.acks().length, 1);
   assert.match(f.logs.join('\n'), /0 created, 1 already there/);
 
   const g = fixture(t);
   g.board.reply = { error: `${PR}: Not a Linear, GitHub, or Slack URL` };
   g.board.status = 400;
   assert.equal(await g.reactions.handle(reaction()), 'refused');
-  assert.equal(g.thumbs().length, 0);
+  assert.equal(g.acks().length, 0);
   assert.match(g.logs.join('\n'), /refused \(emulate: https:\/\/github\.com\/acme\/emulate\/pull\/206: Not a Linear/);
 
   const h = fixture(t);
   h.board.down = true;
   assert.equal(await h.reactions.handle(reaction()), 'refused');
-  assert.equal(h.thumbs().length, 0);
+  assert.equal(h.acks().length, 0);
   assert.match(h.logs.join('\n'), /board unreachable at http:\/\/127\.0\.0\.1:4517/);
 });
 
-test('a thumbs up that is already there is not an error', async (t) => {
+test('an acknowledgment that is already there is not an error', async (t) => {
   const f = fixture(t);
   f.client.reactions.add.mock.mockImplementation(async () => {
     throw Object.assign(new Error('An API error occurred: already_reacted'), { data: { error: 'already_reacted' } });

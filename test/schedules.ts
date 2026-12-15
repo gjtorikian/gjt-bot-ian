@@ -42,7 +42,7 @@ function fixture(t: TestContext, overrides: Partial<FakeClient> = {}) {
   const ask = t.mock.fn<ScheduledAsk>(async (): Promise<PiResult> => ({ text: 'Approved 2 PRs.', footer: '_usage_' }));
   const clock = { now: at(14, 8) };
   const logs: string[] = [];
-  const scheduler = () => createSchedules({ config, client, ask, now: () => clock.now, log: (line) => logs.push(line) });
+  const scheduler = (warningEmoji?: string) => createSchedules({ config, warningEmoji, client, ask, now: () => clock.now, log: (line) => logs.push(line) });
   const sent = () => client.chat.postMessage.mock.calls.map((call) => call.arguments[0].text as string);
   // Saved at 08:00 on the Monday, unless the test says otherwise.
   const add = (cron = WEEKDAYS_AT_9, created = at(14, 8)) => addSchedule(config.file, { name: 'Docs PRs', cron, prompt: STATEMENT }, created);
@@ -246,6 +246,15 @@ test('a statement saved after its time of day waits for the next one', async (t)
   assert.equal(await scheduler.tick(), 1);
 });
 
+test('an explicit warning emoji prefixes scheduled errors', async (t) => {
+  const f = fixture(t);
+  f.ask.mock.mockImplementation(async () => { throw new Error('Offline.'); });
+  f.add();
+  f.clock.now = at(14, 9);
+  assert.equal(await f.scheduler('team_alert').tick(), 1);
+  assert.deepEqual(f.sent(), [':team_alert: *Scheduled: Docs PRs*\n\nOffline.']);
+});
+
 test('a run that fails is reported in the DM, and its thread continues the session', async (t) => {
   const f = fixture(t);
   f.ask.mock.mockImplementation(async () => { throw new Error('pi reported nothing for 600s and was stopped.'); });
@@ -253,7 +262,7 @@ test('a run that fails is reported in the DM, and its thread continues the sessi
   const scheduler = f.scheduler();
   f.clock.now = at(14, 9);
   assert.equal(await scheduler.tick(), 1);
-  assert.deepEqual(f.sent(), [':warning: *Scheduled: Docs PRs*\n\npi reported nothing for 600s and was stopped.']);
+  assert.deepEqual(f.sent(), ['*Scheduled: Docs PRs*\n\npi reported nothing for 600s and was stopped.']);
   assert.equal(scheduler.sessionKey('DDIRECT:100.001'), `schedule:${schedule.id}:${at(14, 9).toISOString()}`);
   // It is not tried again for the same due time.
   assert.equal(await scheduler.tick(), 0);

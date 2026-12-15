@@ -8,7 +8,7 @@ const config = boardReactionsConfig(process.env);
 const allowedUsers = new Set((process.env.SLACK_ALLOWED_USERS || '').split(',').map((s) => s.trim()).filter(Boolean));
 const preview = process.argv[2] === '--preview';
 if (process.argv.length > (preview ? 3 : 2)) throw Error('Usage: npm run reactions [-- --preview]');
-if (!config?.profile || !config.review && !config.work) throw Error('Set WORKG_PROFILE and at least one reaction.');
+if (!config?.profile) throw Error('Set WORKG_PROFILE and at least one of BOT_BOARD_REVIEW_EMOJI or BOT_BOARD_WORK_EMOJI.');
 if (allowedUsers.size !== 1 || !/^[UW][A-Z0-9]+$/.test([...allowedUsers][0]!))
   throw Error('Set SLACK_ALLOWED_USERS to your own Slack member ID for reactions-only mode.');
 const token = process.env.SLACK_BOT_TOKEN;
