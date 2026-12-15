@@ -43,9 +43,8 @@ registerSlackHandlers(app, {
   ask: (prompt, key, onProgress) => ask(prompt, schedules.sessionKey(key), onProgress),
 });
 
-// An emoji on a message puts its GitHub links on the board. The bot answers
-// with a thumbs up on the message, never with a reply. Off until an emoji is
-// named in .env.
+// The Workgraph adapter is silent in Slack. Use npm run reactions for just
+// this handler, without chat, watchers or schedules.
 if (reactionsConfig) {
   const reactions = createBoardReactions({
     config: reactionsConfig, allowedUsers: ALLOWED, client: localApiClient(process.env.SLACK_BOT_TOKEN),

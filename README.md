@@ -1,6 +1,8 @@
 # gjt-bot-ian
 
-A Slack bot connected to pi on your laptop. Run with `npm start`. Channel requests
+A Slack bot connected to pi on your laptop. For silent emoji intake run
+`npm run reactions` (see [Board reactions](#board-reactions)). For chat and
+scheduled jobs run `npm start` instead. Channel requests
 require an @mention; authorized users can also DM the bot directly.
 
 ## Workflows
@@ -73,32 +75,49 @@ board-import skill for a follow-up.
 
 ## Board reactions
 
-An emoji on a Slack message puts the GitHub issues and pull requests it links
-to on the board. You name the emoji in `.env`; there are no defaults, and the
-bot hears no reactions until one is named.
+For silent Workgraph intake start **one listener** instead of the full bot.
+Keep `npm start` stopped. Reaction mode registers no chat handler, DM sender,
+board watcher, local API or scheduled work. It requires the private
+`WORKG_PROFILE`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` and one member ID in
+`SLACK_ALLOWED_USERS`. Configure `.env` (mode 600) with these example choices.
 
-- `BOT_BOARD_REVIEW_EMOJI` (for example `memo`): react with it to add the
-  message's pull requests as review cards.
-- `BOT_BOARD_WORK_EMOJI` (for example `exclamation`): react with it to start
-  work. An issue runs on its own text. A pull request runs with a fixed request
-  to review it, fix what the review finds, and keep its checks green, without
-  a merge or a comment. The text is `PULL_REQUEST_WORK` in
-  `board-reactions.ts`.
+```sh
+BOT_BOARD_REVIEW_EMOJI=eyes
+BOT_BOARD_WORK_EMOJI=hammer_and_wrench
+```
 
-The bot never posts in the thread. It adds a thumbs up to the message once the
-board has the cards. No thumbs up means the board did not take them, and the
-bot's log says why: no link, a repo that is not on the board, or the board's
-own objection. A link that already has a card is skipped by the board and
-still gets the thumbs up.
+The app uses Socket Mode and the `reaction_added` event. Give it
+`reactions:read` and history access to the conversations you want. Install
+changes to the manifest in your workspace and invite the app to the channel.
+Start with a direct message to the app if channel access is unclear.
 
-- Only reactions from `SLACK_ALLOWED_USERS` count. The bot must be a member
-  of a channel to hear reactions there. Direct messages always work.
-- With `WORKG_PROFILE`, each GitHub owner and repository must match one
-  project exactly. Legacy boards use the repository name. If any link has
-  no matching project, nothing is added.
-- The Slack app needs the `reactions:read`, `channels:history`, and
-  `groups:history` scopes and the `reaction_added` event, all in
-  `manifest.yaml`. Reinstall the app after you add them.
+1. Run `npm run reactions -- --preview`. React to an open PR link with 👀.
+   The listener resolves the current head and logs the proposed command
+   without starting a task. Stop the preview with Ctrl-C.
+2. Run `npm run reactions` to accept live commands. Use a fresh reaction.
+   Check `workg status` for last contact and outcome. Open Rex's Workgraph
+   Inbox to see the result. The listener sends no Slack replies or emoji.
+3. Stop with Ctrl-C. Removing a reaction does not cancel work that has already
+   started. Use Workgraph to halt it. Restart the listener after login.
+
+| Reaction | Result |
+| --- | --- |
+| 👀 on a PR | Queue a private review pinned to the current GitHub head. Outside subscriptions the host can review just the patch, with no tools. |
+| 🛠️ on an issue | Import it into the subscribed owner/repository. Existing issues are deduplicated. |
+| 🛠️ on a PR | Start local edits with checks and independent review. Carry over completed review findings. Refuse if busy or the reviewed commit changed. |
+| 🛠️ on your own `demo: do this` | Start work for that exact subscribed name or `owner/repo`. Prefixes from other authors stay tool-free. |
+| 🛠️ on plain text | Request a private scratch task. Your own message can use tools with your host permissions. Someone else's plain message gets a tool-free response. |
+
+Use one target per message. Thread replies are read by exact timestamp.
+Intake uses the message you reacted to. It ignores unrelated unfurl bodies.
+Use only requests and repos you trust. A live reaction may spend money on
+model usage. Nothing here authorizes a push, GitHub comment, approval or
+merge. A duplicate delivery of the same event looks up the original receipt.
+If intake is unconfirmed inspect the listener log and `workg command UUID`.
+
+The full bot uses the same private reaction adapter when a profile is set.
+Without a profile the legacy board integration supports link imports only and
+acknowledges them with a thumbs up. Reaction-only mode never uses that path.
 
 ## Scheduled statements
 

@@ -6,6 +6,7 @@
   "scripts": {
     "test": "node --test test/*.ts",
     "start": "node --env-file=.env app.ts",
+    "reactions": "node --env-file=.env reactions.ts",
     "typecheck": "tsc --noEmit"
   },
   "engines": {

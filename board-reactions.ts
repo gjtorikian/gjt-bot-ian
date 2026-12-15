@@ -1,15 +1,9 @@
-import { workgraph } from './workgraph-v1.ts';
+import { IntakeError, workgraph, type ReactionIntent } from './workgraph-v1.ts';
 import type { webApi } from '@slack/bolt';
 import { boardUrl } from './board-watch.ts';
 
-// An emoji on a Slack message puts what the message links to on the board.
-// One emoji asks for a review card, the other for work. The bot posts nothing:
-// it adds a thumbs up to the message once the board has the cards. No thumbs
-// up means the board did not take them, and the bot's log says why.
-//
-// The board is told, never asked to tell: the bot picks the links and the
-// repo, and sends them through the same import endpoint the board-import
-// skill uses, so a link that already has a card is skipped there.
+// Workgraph intake has no Slack writes. The retired dashboard's import and
+// thumbs-up behaviour is available only when using its legacy URL.
 
 export interface BoardReactionsConfig {
   profile?: string;
@@ -30,8 +24,8 @@ export interface ReactionEvent {
 
 // The two Slack methods a reaction needs; tests substitute their own.
 export interface ReactionClient {
-  conversations: Pick<webApi.WebClient['conversations'], 'replies'>;
-  reactions: Pick<webApi.WebClient['reactions'], 'add'>;
+  conversations?: Pick<webApi.WebClient['conversations'], 'replies'>;
+  reactions: Partial<Pick<webApi.WebClient['reactions'], 'add' | 'get'>>;
 }
 
 export interface BoardReactionsOptions {
@@ -39,10 +33,11 @@ export interface BoardReactionsOptions {
   allowedUsers: ReadonlySet<string>;
   client: ReactionClient;
   fetch?: typeof fetch;
+  preview?: boolean;
   log?: (line: string) => void;
 }
 
-export type ReactionOutcome = 'ignored' | 'refused' | 'imported';
+export type ReactionOutcome = 'ignored' | 'refused' | 'imported' | 'preview';
 
 const ACK = '+1';
 const ASK_TIMEOUT_MS = 10_000;
@@ -53,7 +48,7 @@ const IMPORT_TIMEOUT_MS = 60_000;
 // A pull request becomes a review card unless the import carries
 // instructions, and a run merges or comments only when told so in words.
 export const PULL_REQUEST_WORK =
-  'Review this pull request, fix what the review finds, and keep its checks green. Do not merge it and do not comment on it.';
+  'Review this pull request, address the findings locally and run the checks. Keep changes local for independent review. Do not push, publish, approve, merge or comment.';
 
 // Slack emoji names: lowercase letters, digits, and a few marks, such as
 // "memo", "+1", or "heavy_check_mark".
@@ -84,20 +79,28 @@ export interface GithubLink {
   kind: 'issues' | 'pull';
 }
 
-const GITHUB_LINK = /https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(issues|pull)\/(\d+)/g;
+const GITHUB_LINK = /(?:^|[\s<"('\[])https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(issues|pull)\/([1-9]\d*)(?=[\s"'>|#?/,!)\]]|\.(?=\s|$)|$)/g;
+
+function* strings(value: unknown): Generator<string> {
+  if (typeof value === 'string') yield value;
+  else if (value && typeof value === 'object')
+    for (const entry of Object.values(value)) yield* strings(entry);
+}
 
 // Every GitHub issue and pull request link in a message, in order, once each.
-// The message is searched as JSON: a link can sit in the text, in a block, or
-// in an attachment from the GitHub app, and all of those are strings in it.
+// Check each string separately to preserve delimiters in Slack markdown and
+// avoid treating a query parameter or a partial PR number as a target.
 export function githubLinks(message: unknown): GithubLink[] {
   const seen = new Set<string>();
   const links: GithubLink[] = [];
-  for (const match of JSON.stringify(message ?? null).matchAll(GITHUB_LINK)) {
-    const [, owner, repo, kind, number] = match;
-    const url = `https://github.com/${owner}/${repo}/${kind}/${number}`;
-    if (seen.has(url)) continue;
-    seen.add(url);
-    links.push({ url, repo: repo!, kind: kind as GithubLink['kind'] });
+  for (const value of strings(message)) {
+    for (const match of value.matchAll(GITHUB_LINK)) {
+      const [, owner, repo, kind, number] = match;
+      const url = `https://github.com/${owner}/${repo}/${kind}/${number}`;
+      if (seen.has(url)) continue;
+      seen.add(url);
+      links.push({ url, repo: repo!, kind: kind as GithubLink['kind'] });
+    }
   }
   return links;
 }
@@ -128,7 +131,45 @@ function clip(text: string, max: number) {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-export function createBoardReactions({ config, allowedUsers, client, fetch: fetchFn = fetch, log = console.log }: BoardReactionsOptions) {
+type Message = { ts?: string; user?: string; bot_id?: string; text?: string; blocks?: unknown[]; attachments?: { title_link?: string; from_url?: string }[] };
+
+// Prefer the text the operator reacted to. A GitHub unfurl can contain a
+// dozen unrelated links. Only use visible rich links and attachment titles
+// as fallbacks, never metadata, thread parents, replies or unfurl bodies.
+export function reactionIntent(message: Message, mode: 'work' | 'review', user: string): ReactionIntent {
+  const text = message.text?.trim() || '';
+  const visible: string[] = [];
+  function visit(value: any) {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (typeof value.url === 'string' && value.type === 'link') visible.push(value.url);
+    if (typeof value.text === 'string') visible.push(value.text);
+    else visit(value.text);
+    visit(value.elements);
+    visit(value.fields);
+  }
+  visit(message.blocks);
+  const direct = githubLinks([text, ...visible]);
+  const links = direct.length ? direct : githubLinks(message.attachments?.map((a) => a.title_link || a.from_url));
+  const candidates = links.filter((link) => mode === 'work' || link.kind === 'pull');
+  const distinct = new Map(candidates.map((l) => [l.url.toLowerCase(), l]));
+  if (distinct.size > 1) throw new IntakeError('several targets. React to a message with one link');
+  const target = candidates[0];
+  if (mode === 'review') {
+    if (!target) throw new IntakeError('no pull request link');
+    return { kind: 'review', url: target.url };
+  }
+  if (target) return { kind: 'work', url: target.url, instructions: target.kind === 'pull' ? PULL_REQUEST_WORK : undefined };
+  if (!text || text.length > 12000 || /https?:\/\/github\.com\//i.test(text)) throw new IntakeError('expected a task or one exact GitHub issue or PR URL');
+  // A third party cannot turn an otherwise tool-free request into local
+  // edits just by putting a project name at the front of their message.
+  const readOnly = message.user !== user || !!message.bot_id;
+  const prefix = readOnly ? undefined : /^([\w.-]+(?:\/[\w.-]+)?):\s+([\s\S]+)$/.exec(text);
+  return { kind: 'message', text, repo: prefix?.[1], description: prefix?.[2]?.trim(), readOnly };
+}
+
+export function createBoardReactions({ config, allowedUsers, client, fetch: fetchFn = fetch, log = console.log, preview = false }: BoardReactionsOptions) {
+  if (preview && !config.profile) throw new Error('A preview needs WORKG_PROFILE.');
   async function projects(): Promise<Project[]> {
     const res = await fetchFn(`${config.url}/api/projects`, {
       headers: { accept: 'application/json' },
@@ -160,7 +201,7 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
 
   async function acknowledge(channel: string, timestamp: string) {
     try {
-      await client.reactions.add({ channel, timestamp, name: ACK });
+      await client.reactions.add?.({ channel, timestamp, name: ACK });
     } catch (caught) {
       // A second delivery of the same event finds the thumbs up in place.
       const err = caught as Error & { data?: { error?: string } };
@@ -171,7 +212,7 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
   // One reaction. Anything that is not a request from an allowed user with
   // the review or work emoji is ignored without a word.
   async function handle(event: ReactionEvent): Promise<ReactionOutcome> {
-    if (event.item.type !== 'message' || !allowedUsers.has(event.user)) return 'ignored';
+    if (event.item?.type !== 'message' || !allowedUsers.has(event.user)) return 'ignored';
     const mode = event.reaction === config.review ? 'review' : event.reaction === config.work ? 'work' : null;
     if (!mode) return 'ignored';
     const { channel, ts } = event.item;
@@ -181,14 +222,33 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
       return 'refused';
     };
 
-    let message: unknown;
+    let message: Message | undefined;
     try {
-      const res = await client.conversations.replies({ channel, ts, limit: 1 });
-      message = res.messages?.find((one) => one.ts === ts);
-    } catch {
-      return refuse('message not readable');
+      if (client.reactions?.get) {
+        const res = await client.reactions.get({ channel, timestamp: ts });
+        if (res.ok && (!res.channel || res.channel === channel)) message = res.message as Message;
+      } else {
+        const res = await client.conversations?.replies({ channel, ts, limit: 1 });
+        message = res?.messages?.find((one) => one.ts === ts) as Message | undefined;
+      }
+    } catch (error) {
+      const code = (error as { data?: { error?: string } })?.data?.error;
+      return refuse(code && ['missing_scope', 'channel_not_found', 'not_in_channel', 'ratelimited'].includes(code)
+        ? 'message not readable · ' + code : 'message not readable');
     }
-    if (!message) return refuse('message not readable');
+    if (!message || message.ts !== ts) return refuse('message not readable');
+
+    if (config.profile) {
+      try {
+        const intent = reactionIntent(message, mode, event.user);
+        const operator = await workgraph(config.profile, fetchFn);
+        const delivery = JSON.stringify([channel, ts, event.user, event.reaction, event.event_ts]);
+        log('[workgraph] ' + mode + ' · ' + await operator.react(intent, delivery, preview));
+        return preview ? 'preview' : 'imported';
+      } catch (e) {
+        return refuse(e instanceof IntakeError ? e.message : 'Workgraph profile unavailable or intake unconfirmed. Check the host.');
+      }
+    }
 
     // The review emoji is about pull requests: an issue cannot be a review
     // card. The work emoji takes both.
@@ -196,10 +256,8 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
     if (links.length === 0) return refuse(mode === 'review' ? 'no pull request link' : 'no issue or pull request link');
 
     let known: Project[];
-    let operator: Awaited<ReturnType<typeof workgraph>> | undefined;
     try {
-      if (config.profile) operator = await workgraph(config.profile, fetchFn);
-      known = operator ? operator.projects : await projects();
+      known = await projects();
     } catch {
       return refuse(config.profile ? 'Workgraph profile unavailable' : `board unreachable at ${config.url}`);
     }
@@ -207,9 +265,7 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
     // rest, so a thumbs up never means "some of them".
     const groups = new Map<string, { project: Project; urls: string[]; pulls: boolean }>();
     for (const link of links) {
-      const repo = link.url.split('/').slice(3, 5).join('/').toLowerCase();
-      const exact = known.filter(p => p.repository?.toLowerCase() === repo);
-      const project = operator ? (exact.length === 1 ? exact[0] : null) : projectFor(known, link.repo);
+      const project = projectFor(known, link.repo);
       if (!project) return refuse(`no board project named ${link.repo}`);
       const group = groups.get(project.id) ?? { project, urls: [], pulls: false };
       group.urls.push(link.url);
@@ -221,13 +277,7 @@ export function createBoardReactions({ config, allowedUsers, client, fetch: fetc
       let objection: string | null;
       try {
         const instructions = mode === 'work' && pulls ? PULL_REQUEST_WORK : null;
-        if (operator) {
-          const delivery = JSON.stringify([channel, ts, event.user, event.reaction, event.event_ts]);
-          await operator.importLinks(project.id, urls, instructions, delivery);
-          objection = null;
-        } else {
-          objection = await importLinks(project, urls, instructions);
-        }
+        objection = await importLinks(project, urls, instructions);
       } catch {
         objection = config.profile ? 'Workgraph intake unconfirmed. Check the receipt.' : `board unreachable at ${config.url}`;
       }

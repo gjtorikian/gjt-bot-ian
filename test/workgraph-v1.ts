@@ -51,7 +51,11 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
     assert.equal(init?.redirect, 'error');
     assert.equal((init?.headers as Record<string, string>)['x-workgraph-client'], 'slack');
     assert.equal((init?.headers as Record<string, string>).authorization, 'Bearer fake-token');
-    if (url === endpoint + '/meta') return Response.json({ hostId, apiMajor: 1, commands: ['import'] });
+    if (url === endpoint + '/meta') return Response.json({ hostId, apiMajor: 1, commands: ['review'] });
+    if (String(url).startsWith(endpoint + '/commands/')) return new Response(null, { status: 404 });
+    if (url === endpoint + '/task-plans')
+      return Response.json({ hostId, choices: [{ action: { projectId: 'p', kind: 'review',
+        url: 'https://github.com/owner/demo/pull/12', headSha: 'a'.repeat(40) } }] });
     if (url === endpoint + '/work')
       return Response.json({
         hostId,
@@ -69,7 +73,7 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
     const c = JSON.parse(String(init?.body));
     ids.push(c.commandId);
     assert.equal(c.action.projectId, 'p');
-    assert.equal(c.action.kind, 'import');
+    assert.equal(c.action.kind, 'review');
     return Response.json({ hostId, commandId: c.commandId, state: 'applied' });
   };
   let owner = 'owner';
@@ -93,7 +97,7 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
   assert.equal(await handler.handle({ ...event, event_ts: '3' }), 'imported');
   assert.notEqual(ids[0], ids[2]);
   owner = 'wrong';
-  assert.equal(await handler.handle(event), 'refused');
+  assert.equal(await handler.handle({ ...event, event_ts: '4' }), 'refused');
   const rows = (await workgraph(profile, request)).attention();
   assert.match(formatItems(rows, endpoint), /workg show p\/i/);
   assert.doesNotMatch(formatItems(rows, endpoint), /127\.0\.0\.1/);

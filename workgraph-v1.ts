@@ -21,6 +21,7 @@ interface Project {
   projectId: string;
   name: string;
   stale: boolean;
+  autoPaused?: boolean;
   githubRepository?: string;
 }
 interface Snapshot {
@@ -28,10 +29,11 @@ interface Snapshot {
   projects: Project[];
   issues: Array<{
     task?: { state: string };
-    target: { projectId: string; issueId: string };
+    target: { projectId: string; issueId: string; version: string };
+    actions: string[];
     title: string;
     attention?: { attentionId: string; kind: string; summary: string };
-    pullRequest?: { url: string };
+    pullRequest?: { url: string; headSha?: string };
   }>;
 }
 
@@ -39,7 +41,7 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
   const { hostId, endpoint, tokenPath } = JSON.parse(readPrivate(profilePath));
   if (!/^http:\/\/127\.0\.0\.1:\d+\/api\/v1$/.test(endpoint) || !hostId) throw Error('Invalid local Workgraph profile');
   const token = readPrivate(tokenPath);
-  async function request(route: string, payload?: object) {
+  async function request(route: string, payload?: object, allowMissing = false) {
     const response = await fetchFn(endpoint + route, {
       method: payload ? 'POST' : 'GET',
       headers: { authorization: 'Bearer ' + token, 'x-workgraph-client': 'slack', 'content-type': 'application/json' },
@@ -47,6 +49,7 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
       signal: AbortSignal.timeout(12000),
       body: payload ? JSON.stringify(payload) : undefined,
     });
+    if (allowMissing && response.status === 404) return null;
     if (!response.ok) throw Error('Workgraph request failed ' + response.status);
     const result = await response.json();
     if (result.hostId !== hostId) throw Error('Host changed');
@@ -80,16 +83,95 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
       ];
     });
   }
-  async function importLinks(projectId: string, urls: string[], instructions: string | null, delivery: string) {
-    if (!meta.commands?.includes('import')) throw Error('Imports unavailable');
-    const commandId = deliveryId(hostId, 'slack-reaction', delivery, projectId);
-    const action = { kind: 'import', projectId, urls, ...(instructions ? { instructions } : {}) };
-    let receipt = await request('/commands', { hostId, commandId, action });
+  // Resolve one exact URL on the host, even for an unsubscribed patch review.
+  // Never send the surrounding Slack conversation to an agent.
+  async function planPull(url: string, projectId?: string) {
+    const { choices } = await request('/task-plans', { hostId, description: 'review ' + url });
+    const action = choices?.[0]?.action;
+    if (choices?.length !== 1 || action?.kind !== 'review' || action.projectId !== (projectId ?? 'tasks') ||
+        action.url?.toLowerCase() !== url.toLowerCase() || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(action.headSha))
+      throw new IntakeError('no unique open PR on this host');
+    return action;
+  }
+  function projectForRepo(repo: string, required: boolean) {
+    const matching = snapshot.projects.filter((p) => p.githubRepository?.toLowerCase() === repo.toLowerCase());
+    if (matching.length > 1 || matching[0]?.stale || (required && !matching.length))
+      throw new IntakeError('no unique available subscription for work');
+    return matching[0];
+  }
+  async function plan(intent: ReactionIntent) {
+    if (intent.kind === 'message') {
+      const matches = snapshot.projects.filter((p) =>
+        intent.repo && [p.name, p.githubRepository].some((s) => s?.toLowerCase() === intent.repo?.toLowerCase()));
+      const p = matches[0];
+      if (p) {
+        if (matches.length !== 1 || p.stale || p.autoPaused || !intent.description)
+          throw new IntakeError('ambiguous or paused project, or missing instructions');
+        return { kind: 'create', projectId: p.projectId, description: intent.description };
+      }
+      if (intent.repo?.includes('/')) throw new IntakeError('unknown subscription');
+      const { choices } = await request('/task-plans', {
+        hostId, description: intent.text, scratch: true, readOnly: intent.readOnly,
+      });
+      const action = choices?.[0]?.action;
+      if (choices?.length !== 1 || action?.kind !== 'run' || action.paths?.length !== 0 ||
+          action.projectId || action.description !== intent.text || action.mode !== (intent.readOnly ? 'inspect' : 'standalone'))
+        throw new IntakeError('could not bind scratch workspace');
+      return action;
+    }
+    const { url } = intent;
+    const repo = url.split('/').slice(3, 5).join('/');
+    const p = projectForRepo(repo, intent.kind === 'work');
+    if (intent.kind === 'review') return planPull(url, p?.projectId);
+    if (!p || p.autoPaused) throw new IntakeError('project is paused');
+    const projectId = p.projectId;
+    if (intent.instructions) {
+      const pr = await planPull(url, projectId);
+      if (pr.target) {
+        const existing = snapshot.issues.find((i) => i.target.projectId === projectId &&
+          i.target.issueId === pr.target.issueId && i.target.version === pr.target.version);
+        if (!existing?.actions.includes('review') || !existing.actions.includes('follow-up') ||
+            existing.pullRequest?.url.toLowerCase() !== url.toLowerCase() ||
+            (existing.pullRequest.headSha && existing.pullRequest.headSha !== pr.headSha))
+          throw new IntakeError('PR is busy, changed or already in progress. Inspect in Workgraph');
+        return { kind: 'follow-up', target: existing.target, instructions: intent.instructions };
+      }
+    }
+    return { kind: 'import', projectId, urls: [url], instructions: intent.instructions };
+  }
+  async function react(intent: ReactionIntent, delivery: string, preview = false) {
+    // Look up a replay before resolving a new PR head or a changed card version.
+    const commandId = deliveryId(hostId, 'slack-intake', delivery);
+    let receipt = preview ? null : await request('/commands/' + commandId, undefined, true);
+    if (!receipt) {
+      const action = await plan(intent);
+      if (!meta.commands?.includes(action.kind)) throw new IntakeError('operation unavailable');
+      if (preview) return 'preview ' + action.kind;
+      receipt = await request('/commands', { hostId, commandId, action });
+    }
     for (let n = 0; receipt.state === 'pending' && n < 20; n++) {
       await wait(1000);
       receipt = await request('/commands/' + commandId);
     }
-    if (receipt.commandId !== commandId || receipt.state !== 'applied') throw Error('Workgraph intake unconfirmed');
+    if (receipt.commandId !== commandId || receipt.state !== 'applied') throw new IntakeError('inspect workg command ' + commandId);
+    const outcome = receipt.results?.at(-1)?.outcome;
+    return (outcome === 'existing' ? 'already tracked' : 'accepted') + ' · workg command ' + commandId;
   }
-  return { projects, attention, importLinks };
+  async function heartbeat(status: ReactionStatus) {
+    if (meta.capabilities?.includes('slack-reactions'))
+      await request('/slack/status', { hostId, ...status });
+  }
+  return { projects, attention, react, heartbeat };
 }
+
+export class IntakeError extends Error {}
+export interface ReactionStatus {
+  mode: 'live' | 'preview';
+  review: string | null;
+  work: string | null;
+  last?: { at: string; action: 'review' | 'work'; outcome: 'accepted' | 'preview' | 'refused' };
+}
+export type ReactionIntent =
+  | { kind: 'message'; repo?: string; description?: string; text: string; readOnly: boolean }
+  | { kind: 'review'; url: string }
+  | { kind: 'work'; url: string; instructions?: string };
