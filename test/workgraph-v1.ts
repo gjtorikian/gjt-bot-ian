@@ -48,6 +48,7 @@ test('v1 uses the bound host, exact repository, stable Slack IDs and new decisio
   const ids: string[] = [];
   const request: typeof fetch = async (url, init) => {
     assert.equal(init?.redirect, 'error');
+    assert.equal((init?.headers as Record<string, string>)['x-workgraph-client'], 'slack');
     assert.equal((init?.headers as Record<string, string>).authorization, 'Bearer fake-token');
     if (url === endpoint + '/meta') return Response.json({ hostId, apiMajor: 1, commands: ['import'] });
     if (url === endpoint + '/work')

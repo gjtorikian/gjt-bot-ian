@@ -32,6 +32,10 @@ to the absolute path of the same `profile.json` that `workg` uses. The default
 location is `~/.config/workgraphd/profile.json`. Expand the home directory
 when writing the path. Keep the profile and token private.
 
+On a host with Slack activity reporting, `workg status` shows the last
+successful Inbox read by this adapter since the daemon started. The
+timestamp covers manual checks too. It cannot verify Slack delivery.
+
 Before starting the bot, check the connection without opening Slack or
 running scheduled statements.
 

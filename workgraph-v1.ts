@@ -41,7 +41,7 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
   async function request(route: string, payload?: object) {
     const response = await fetchFn(endpoint + route, {
       method: payload ? 'POST' : 'GET',
-      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      headers: { authorization: 'Bearer ' + token, 'x-workgraph-client': 'slack', 'content-type': 'application/json' },
       redirect: 'error',
       signal: AbortSignal.timeout(12000),
       body: payload ? JSON.stringify(payload) : undefined,
