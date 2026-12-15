@@ -25,25 +25,45 @@ a tool prints count as events, so a long request keeps running while it makes
 progress. A command that prints nothing for that long is stopped as if pi had
 hung; replying in the same thread continues from the saved session.
 
+## Connect to workgraphd
+
+Run the bot on the work host. Set `WORKG_PROFILE` in the bot's private `.env`
+to the absolute path of the same `profile.json` that `workg` uses. The default
+location is `~/.config/workgraphd/profile.json`. Expand the home directory
+when writing the path. Keep the profile and token private.
+
+Before starting the bot, check the connection without opening Slack or
+running scheduled statements.
+
+```sh
+node --env-file=.env --input-type=module <<'JS'
+import { workgraph } from './workgraph-v1.ts'
+const host = await workgraph(process.env.WORKG_PROFILE, fetch)
+console.log(host.projects.length, 'projects,', host.attention().length, 'need attention')
+JS
+```
+
+Leave existing thread sessions, seen keys, schedules and run history in
+place. Stop the previous instance before running `npm start`. The watcher
+translates previously announced cards to their current attention IDs.
+Repeated Slack deliveries for the same reaction reuse a command ID.
+Imports require an active daemon. If the profile is unavailable, the bot
+keeps its existing seen state and refuses intake until the host recovers.
+
 ## Board watch
 
-The bot asks the pi-workgraph board which cards need you, once a minute, and
-sends you a DM when a card newly does: a pull request review is ready or did
-not finish, a run asked a question or gave up, a plan waits for approval, or
-finished work has a pull request to merge. The board does the work and knows
-nothing about this bot; the bot only asks (`GET /api/attention`).
+The bot checks once a minute for a new question, a plan awaiting approval,
+a completed or failed review, an interrupted run or a pull request to merge.
+With `WORKG_PROFILE` it reads `/api/v1/work` and sends a DM with a
+`workg show PROJECT/ISSUE` reference. The legacy dashboard uses
+`/api/attention` and links to the card. Reply in the thread to ask the
+board-import skill for a follow-up.
 
-The message is plain text and ends with the card's address. Reply in its
-thread to have something done about it: the board-import skill sends your
-reply to that card as a follow-up, and the board runs it.
-
-- Starting the bot announces nothing that already needed you. What it has told
-  you is kept in `~/.gjt-bot-ian/board-seen.json`, so a restart does not repeat
-  it.
-- A board that is not running is not an error. The bot says so once in its log
-  and keeps asking.
-- `PWUI_URL` is the board's address (default `http://127.0.0.1:4517`).
-  `BOT_BOARD_POLL_MS` sets how often to ask; `0` turns the watch off. With more
+- The first poll seeds `~/.gjt-bot-ian/board-seen.json` without sending
+  alerts. Later restarts use this file to identify new requests.
+- If the host is unreachable, the bot logs it once and keeps trying.
+- `PWUI_URL` sets the legacy address only when `WORKG_PROFILE` is unset.
+  `BOT_BOARD_POLL_MS` sets how often to ask and `0` turns the watch off. With more
   than one person in `SLACK_ALLOWED_USERS`, set `BOT_BOARD_USER` to the one who
   hears from the board.
 
@@ -69,8 +89,9 @@ still gets the thumbs up.
 
 - Only reactions from `SLACK_ALLOWED_USERS` count. The bot must be a member
   of a channel to hear reactions there. Direct messages always work.
-- A link's repo is matched to a board project by name, the way the
-  board-import skill does it. If any link has no project, nothing is added.
+- With `WORKG_PROFILE`, each GitHub owner and repository must match one
+  project exactly. Legacy boards use the repository name. If any link has
+  no matching project, nothing is added.
 - The Slack app needs the `reactions:read`, `channels:history`, and
   `groups:history` scopes and the `reaction_added` event, all in
   `manifest.yaml`. Reinstall the app after you add them.

@@ -4,8 +4,36 @@ import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { workgraph } from '../workgraph-v1.ts';
-import { createBoardReactions } from '../board-reactions.ts';
-import { formatItems, newItems } from '../board-watch.ts';
+import { boardReactionsConfig, createBoardReactions } from '../board-reactions.ts';
+import { boardWatchConfig, createBoardWatch, formatItems, newItems } from '../board-watch.ts';
+
+test('a migrated watcher and reaction handler ignore the old URL even if the profile is offline', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bot-migration-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const env = { HOME: dir, PWUI_URL: 'retired', WORKG_PROFILE: join(dir, 'absent.json'), BOT_BOARD_REVIEW_EMOJI: 'memo' };
+  const allowedUsers = new Set(['UDEMO']);
+  const watcher = boardWatchConfig(env, allowedUsers);
+  const reactions = boardReactionsConfig(env);
+  assert.ok(watcher && reactions);
+  for (const config of [watcher, reactions]) {
+    assert.equal(config.profile, env.WORKG_PROFILE);
+    assert.equal(config.url, '');
+  }
+  let calls = 0;
+  const fetch: typeof globalThis.fetch = async () => { calls++; throw Error('Unexpected legacy request'); };
+  const logs: string[] = [];
+  const log = (line: string) => logs.push(line);
+  const client: any = {
+    conversations: { replies: async () => ({ messages: [{ ts: '1', text: 'https://github.com/example/demo/pull/1' }] }) },
+  };
+  const watch = createBoardWatch({ config: watcher, fetch, client, log });
+  assert.equal(await watch.poll(), 0);
+  const handler = createBoardReactions({ config: reactions, fetch, client, allowedUsers, log });
+  assert.equal(await handler.handle({ user: 'UDEMO', reaction: 'memo', item: { type: 'message', channel: 'C', ts: '1' } }), 'refused');
+  assert.equal(calls, 0);
+  assert.match(logs.join(' '), /unreachable at workgraphd/);
+  assert.match(logs.join(' '), /Workgraph profile unavailable/);
+});
 
 test('v1 uses the bound host, exact repository, stable Slack IDs and new decision identities', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'bot-workgraph-'));

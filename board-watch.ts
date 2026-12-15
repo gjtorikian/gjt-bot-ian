@@ -3,9 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { NotifyClient } from './local-api.ts';
 
-// The board is asked; it never tells. It lists the cards that need a person
-// (GET /api/attention) to whoever asks, and knows nothing about this bot. This
-// watcher asks on a timer and sends a DM when a card newly needs the user.
+// Poll workgraphd or the legacy board and send a DM on new attention.
 
 // One card that needs a person, as the board lists it.
 export interface BoardItem {
@@ -81,9 +79,10 @@ export function boardWatchConfig(
   return { url, pollMs, user, stateFile, ...(env.WORKG_PROFILE ? { profile: env.WORKG_PROFILE } : {}) };
 }
 
-// The board's address, from PWUI_URL. The board watch and the board reactions
-// both ask the same board.
+// Both consumers use only the bound host when a profile is configured.
+// An old board URL must neither prevent startup nor act as a fallback.
 export function boardUrl(env: Record<string, string | undefined>): string {
+  if (env.WORKG_PROFILE) return '';
   const url = (env.PWUI_URL || DEFAULT_URL).replace(/\/+$/, '');
   let parsed: URL;
   try { parsed = new URL(url); } catch { throw new Error('PWUI_URL must be the address of the board, such as http://127.0.0.1:4517.'); }
