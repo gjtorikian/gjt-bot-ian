@@ -31,7 +31,7 @@ function fixture(t: TestContext, preview = false) {
   const send = (data: object) => Response.json({ hostId: 'h', ...data });
   const fetch: typeof globalThis.fetch = async (url, init) => {
     const route = String(url).slice(endpoint.length);
-    if (route === '/meta') return send({ apiMajor: 1, commands: ['import', 'review', 'create', 'run', 'follow-up'] });
+    if (route === '/meta') return send({ apiMajor: 1, commands: ['import', 'review', 'review-batch', 'create', 'run', 'follow-up'] });
     if (route === '/work') return send({ projects: f.projects, issues: f.issues });
     const receipt = (commandId: string) => send({ commandId, state: 'applied' });
     if (route.startsWith('/commands/')) {
@@ -68,7 +68,7 @@ function fixture(t: TestContext, preview = false) {
     } }),
   });
   t.after(() => assert.equal(f.writes, 0));
-  return { ...f, handle };
+  return Object.assign(f, { handle });
 }
 
 test('private review reads the exact reply, pins the head and reuses its receipt after redelivery', async (t) => {
@@ -184,12 +184,37 @@ test('plain text is explicit scratch, third-party text uses no tools, project pr
   assert.equal(f.commands.length, 4);
   assert.doesNotMatch(f.logs.join(' '), /Write a plan|fix this test/);
 });
+test('one authorized reaction submits every distinct visible PR privately, only once', async (t) => {
+  const f = fixture(t);
+  const next = 'https://github.com/example/other/pull/42';
+  const urls = [pr, next];
+  f.message.text = 'Private context <' + pr + '|PR> ' + next + ' ' + issue + ' <' + pr + '|see ' + pr + '777>';
+  Object.assign(f.message, {
+    attachments: [{ title_link: pr + '8' }],
+    blocks: [{ type: 'link', url: next, text: 'read ' + pr + '9' }],
+  });
+  f.review = { kind: 'review-batch', description: 'review ' + urls.join('\n'), items: urls.map((url) => ({ url, headSha, title: 'PR' })) };
+  assert.equal(await f.handle(event), 'imported');
+  assert.equal(await f.handle(event), 'imported');
+  assert.equal(await f.handle(work), 'refused');
+  assert.equal(f.writes, 0);
+  assert.equal(f.commands.length, 1);
+  assert.deepEqual(f.commands[0].action, f.review);
+  assert.deepEqual(f.plans, [{ hostId: 'h', description: f.review.description }]);
+  assert.doesNotMatch(JSON.stringify([f.plans, f.logs, f.commands]), /Private context|issues\/7|98777/);
+  f.review.items.reverse();
+  assert.equal(await f.handle({ ...event, event_ts: '44' }), 'refused');
+  assert.equal(f.commands.length, 1);
+});
+
 test('ignore hidden links and unrelated unfurls, refuse ambiguity, support rich Slack messages', () => {
   const expected = { kind: 'review', url: pr };
   assert.deepEqual(reactionIntent({ text: '<' + pr + '|PR>', attachments: [{ title_link: pr + '1' }] }, 'review', who), expected);
   assert.deepEqual(reactionIntent({ attachments: [{ title_link: pr }] }, 'review', who), expected);
   assert.deepEqual(reactionIntent({ blocks: [{ type: 'rich_text', elements: [{ type: 'link', url: pr }] }] }, 'review', who), expected);
-  assert.throws(() => reactionIntent({ text: pr + ' ' + pr + '2' }, 'review', who));
+  assert.deepEqual(reactionIntent({ text: pr + ' ' + pr + '2' }, 'review', who), { kind: 'review-batch', urls: [pr, pr + '2'] });
+  assert.throws(() => reactionIntent({ text: pr + ' ' + pr + '2' }, 'work', who));
+  assert.throws(() => reactionIntent({ text: Array.from({ length: 21 }, (_, n) => pr + n).join(' ') }, 'review', who));
   assert.throws(() => reactionIntent({ text: issue }, 'review', who));
   for (const text of [pr + 'oops', 'https://other.invalid/?url=' + pr, pr + '.3', pr + '-bogus'])
     for (const mode of ['review', 'work'] as const)

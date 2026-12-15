@@ -103,7 +103,7 @@ listener never writes a Slack token to the lock file.
 
 | Variable | Trigger |
 | --- | --- |
-| `BOT_BOARD_REVIEW_EMOJI` | Review a PR privately |
+| `BOT_BOARD_REVIEW_EMOJI` | Review one or several PRs privately |
 | `BOT_BOARD_WORK_EMOJI` | Start work |
 
 The app uses Socket Mode and the `reaction_added` event. Give it
@@ -122,13 +122,15 @@ work running. Use Workgraph to stop it.
 
 | Reaction | Result |
 | --- | --- |
-| Review on a PR | Queue a private review pinned to the current GitHub head. A subscribed project or a unique named checkout matching the GitHub owner and repo supplies read-only file tools. Otherwise the reviewer sees only the patch. |
+| Review on one or more PRs | Start one private review per distinct PR, pinned to the current GitHub head. A subscribed project or a unique named checkout supplies read-only file tools. Otherwise the reviewer sees only the patch. |
 | Work on an issue | Import it into the subscribed owner/repository. Existing issues are deduplicated. |
 | Work on a PR | Start local edits with checks and independent review. Carry over completed review findings. Refuse if busy or the reviewed commit changed. |
 | Work on your own `demo: do this` | Start work for that exact subscribed name or `owner/repo`. Prefixes from other authors stay tool-free. |
 | Work on plain text | Request a private scratch task. Your own message can use tools with your host permissions. Someone else's plain message gets a tool-free response. |
 
-Use one target per message. The bot ignores unrelated links in unfurl bodies.
+A review reaction starts every PR in the message, up to 20 distinct PRs.
+Each can incur model charges. Stacked PRs wait for their parent review.
+Use one target for a work reaction. The bot ignores unrelated links in unfurl bodies.
 Use only requests and repos you trust. A live reaction may spend money on
 model usage. Nothing here authorizes a push, GitHub comment, approval or
 merge. A duplicate delivery of the same event looks up the original receipt.

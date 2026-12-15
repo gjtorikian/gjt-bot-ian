@@ -46,7 +46,7 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
       method: payload ? 'POST' : 'GET',
       headers: { authorization: 'Bearer ' + token, 'x-workgraph-client': 'slack', 'content-type': 'application/json' },
       redirect: 'error',
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(route === '/task-plans' ? 35000 : 12000),
       body: payload ? JSON.stringify(payload) : undefined,
     });
     if (allowMissing && response.status === 404) return null;
@@ -116,6 +116,25 @@ export async function workgraph(profilePath: string, fetchFn: typeof fetch) {
         throw new IntakeError('could not bind scratch workspace');
       return action;
     }
+    if (intent.kind === 'review-batch') {
+      if (!meta.commands?.includes('review-batch')) throw new IntakeError('update workgraphd to review multiple PRs');
+      const { urls } = intent;
+      const canonical = urls.map((url) => url.toLowerCase());
+      if (urls.length < 2 || urls.length > 20 || new Set(canonical).size !== urls.length ||
+          urls.some((url) => !/^https:\/\/github\.com\/[\w-]+\/[\w.-]+\/pull\/[1-9]\d*$/.test(url)))
+        throw new IntakeError('invalid PR list');
+      for (const url of urls) projectForRepo(url.split('/').slice(3, 5).join('/'), false);
+      const description = 'review ' + urls.join('\n');
+      const { choices } = await request('/task-plans', { hostId, description });
+      const action = choices?.[0]?.action;
+      if (choices?.length !== 1 || action?.kind !== 'review-batch' || action.description !== description ||
+          !Array.isArray(action.items) || action.items.length !== urls.length ||
+          action.items.some((item: any, i: number) => item?.url?.toLowerCase() !== canonical[i] ||
+            !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(item.headSha) ||
+            (item.after !== undefined && (!canonical.includes(item.after.toLowerCase()) || item.after === item.url))))
+        throw new IntakeError('PR batch changed. Nothing queued');
+      return action;
+    }
     const { url } = intent;
     const repo = url.split('/').slice(3, 5).join('/');
     const p = projectForRepo(repo, intent.kind === 'work');
@@ -171,4 +190,5 @@ export interface ReactionStatus {
 export type ReactionIntent =
   | { kind: 'message'; repo?: string; description?: string; text: string; readOnly: boolean }
   | { kind: 'review'; url: string }
+  | { kind: 'review-batch'; urls: string[] }
   | { kind: 'work'; url: string; instructions?: string };

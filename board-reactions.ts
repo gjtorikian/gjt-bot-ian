@@ -132,18 +132,27 @@ export function reactionIntent(message: Message, mode: 'work' | 'review', user: 
   function visit(value: any) {
     if (!value || typeof value !== 'object') return;
     if (Array.isArray(value)) return value.forEach(visit);
-    if (typeof value.url === 'string' && value.type === 'link') visible.push(value.url);
+    if (typeof value.url === 'string' && value.type === 'link') {
+      visible.push(value.url);
+      return; // A link label can itself contain a different PR URL.
+    }
     if (typeof value.text === 'string') visible.push(value.text);
     else visit(value.text);
     visit(value.elements);
     visit(value.fields);
   }
   visit(message.blocks);
-  const direct = githubLinks([text, ...visible]);
+  const direct = githubLinks([text, ...visible].map((s) => s.replace(/<([^>|\n]+)\|[^>\n]*>/g, '<$1>')));
   const links = direct.length ? direct : githubLinks(message.attachments?.map((a) => a.title_link || a.from_url));
   const candidates = links.filter((link) => mode === 'work' || link.kind === 'pull');
-  const distinct = new Map(candidates.map((l) => [l.url.toLowerCase(), l]));
-  if (distinct.size > 1) throw new IntakeError('several targets. React to a message with one link');
+  const distinct = new Map<string, string>();
+  for (const { url } of candidates)
+    if (!distinct.has(url.toLowerCase())) distinct.set(url.toLowerCase(), url);
+  if (distinct.size > 1) {
+    if (mode === 'work') throw new IntakeError('several targets. React to a message with one link');
+    if (distinct.size > 20) throw new IntakeError('review up to 20 PRs per reaction');
+    return { kind: 'review-batch', urls: [...distinct.values()] };
+  }
   const target = candidates[0];
   if (mode === 'review') {
     if (!target) throw new IntakeError('no pull request link');
